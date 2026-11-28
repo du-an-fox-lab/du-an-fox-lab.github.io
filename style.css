@@ -86,7 +86,7 @@ select {
     display: flex;
     background: linear-gradient(180deg, #ffffff, #f8fafc);
     border-bottom: 2px solid #cbd5e1;
-    z-index: 10;
+    z-index: 1000;
     padding: 4px 6px;
     gap: 6px;
     align-items: stretch;
@@ -1612,6 +1612,197 @@ canvas {
     border-color: #38bdf8;
     color: #38bdf8;
     transform: none;
+}
+
+.features-dropdown {
+    position: relative;
+    display: inline-flex;
+    flex: 1 1 auto;
+    min-width: 70px;
+    z-index: 103;
+}
+.features-dropdown.open {
+    z-index: 1004;
+}
+.features-dropdown > button {
+    width: 100%;
+}
+.features-dropdown-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 290px;
+    max-width: calc(100vw - 16px);
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    box-shadow: 0 16px 36px -4px rgba(0, 0, 0, 0.55);
+    z-index: 1004;
+    padding: 6px;
+    flex-direction: column;
+    gap: 5px;
+    box-sizing: border-box;
+}
+.features-dropdown.open .features-dropdown-menu {
+    display: flex;
+    animation: animUI-slideDown 0.2s ease forwards;
+}
+.features-dropdown-menu .analysis-point-dropdown {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    flex: none;
+}
+.features-dropdown-menu > button,
+.features-dropdown-menu .analysis-point-dropdown > button {
+    width: 100%;
+    flex: none;
+    background: #1e293b;
+    color: #f8fafc !important;
+    border: 1px solid #334155;
+    border-radius: 5px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    box-shadow: none;
+    box-sizing: border-box;
+}
+.features-dropdown-menu #btnAnalysis:not(:disabled) {
+    background: rgba(139, 92, 246, 0.18);
+    border: 1px solid rgba(167, 139, 250, 0.42);
+    border-left: 3.5px solid #a78bfa;
+    color: #ede9fe !important;
+}
+.features-dropdown-menu #btnAnalysis:not(:disabled):hover {
+    background: rgba(139, 92, 246, 0.32);
+    border-color: #c4b5fd;
+    color: #ffffff !important;
+    transform: none;
+    filter: none;
+}
+.features-dropdown-menu #btnAnalysis.btn-green:not(:disabled) {
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(52, 211, 153, 0.42);
+    border-left: 3.5px solid #34d399;
+    color: #d1fae5 !important;
+}
+.features-dropdown-menu #btnAnalysis.btn-green:not(:disabled):hover {
+    background: rgba(16, 185, 129, 0.32);
+    border-color: #6ee7b7;
+    color: #ffffff !important;
+}
+.features-dropdown-menu #btnAnalysis.btn-pink:not(:disabled) {
+    background: rgba(236, 72, 153, 0.18);
+    border: 1px solid rgba(244, 114, 182, 0.42);
+    border-left: 3.5px solid #f472b6;
+    color: #fce7f3 !important;
+}
+.features-dropdown-menu #btnAnalysis.btn-pink:not(:disabled):hover {
+    background: rgba(236, 72, 153, 0.32);
+    border-color: #f9a8d4;
+    color: #ffffff !important;
+}
+.features-dropdown-menu #btnManualAnalysis:not(:disabled) {
+    background: rgba(14, 165, 233, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    border-left: 3.5px solid #38bdf8;
+    color: #e0f2fe !important;
+}
+.features-dropdown-menu #btnManualAnalysis:not(:disabled):hover {
+    background: rgba(14, 165, 233, 0.32);
+    border-color: #7dd3fc;
+    color: #ffffff !important;
+    transform: none;
+    filter: none;
+}
+.features-dropdown-menu #btnOscCalib:not(:disabled),
+.features-dropdown-menu #btnCalib:not(:disabled) {
+    background: rgba(245, 158, 11, 0.18);
+    border: 1px solid rgba(251, 191, 36, 0.42);
+    border-left: 3.5px solid #f59e0b;
+    color: #fef3c7 !important;
+}
+.features-dropdown-menu #btnOscCalib:not(:disabled):hover,
+.features-dropdown-menu #btnCalib:not(:disabled):hover {
+    background: rgba(245, 158, 11, 0.32);
+    border-color: #fcd34d;
+    color: #ffffff !important;
+    transform: none;
+    filter: none;
+}
+.features-dropdown-menu > button:disabled,
+.features-dropdown-menu .analysis-point-dropdown > button:disabled {
+    background: #0f172a !important;
+    color: #64748b !important;
+    border-color: #1e293b;
+    opacity: 0.7;
+    cursor: not-allowed;
+}
+.features-dropdown-menu .analysis-point-dropdown > button.btn-orange:not(:disabled) {
+    background: rgba(245, 158, 11, 0.22);
+    border: 1px solid #f59e0b;
+    border-left: 3.5px solid #fbbf24;
+    color: #fde68a !important;
+}
+.features-dropdown-menu .analysis-point-menu {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    margin-top: 4px;
+    padding: 4px 0 2px 10px;
+    border: none;
+    border-left: 2px solid #38bdf8;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    box-sizing: border-box;
+}
+.features-dropdown-menu .ap-menu-item {
+    width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    line-height: 1.35;
+    padding: 7px 9px;
+    font-size: 11.5px;
+}
+.features-dropdown-menu #optPickTwoPoints,
+.features-dropdown-menu #optTwoSourcePoints {
+    background: rgba(6, 182, 212, 0.14);
+    border: 1px solid rgba(34, 211, 238, 0.34);
+    border-left: 3px solid #22d3ee;
+    color: #cffafe;
+}
+.features-dropdown-menu #optPickTwoPoints:hover,
+.features-dropdown-menu #optTwoSourcePoints:hover {
+    background: rgba(6, 182, 212, 0.28);
+    border-color: #67e8f9;
+    color: #ffffff;
+}
+.features-dropdown-menu #optKinematicsGraphs,
+.features-dropdown-menu #optTwoSourceOverlay {
+    background: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(129, 140, 248, 0.36);
+    border-left: 3px solid #818cf8;
+    color: #e0e7ff;
+}
+.features-dropdown-menu #optKinematicsGraphs:hover,
+.features-dropdown-menu #optTwoSourceOverlay:hover {
+    background: rgba(99, 102, 241, 0.30);
+    border-color: #a5b4fc;
+    color: #ffffff;
+}
+.features-dropdown-menu #optTwoSourceSum {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.36);
+    border-left: 3px solid #34d399;
+    color: #d1fae5;
+}
+.features-dropdown-menu #optTwoSourceSum:hover {
+    background: rgba(16, 185, 129, 0.30);
+    border-color: #6ee7b7;
+    color: #ffffff;
 }
 
 #kinematicsModal .modal-header {

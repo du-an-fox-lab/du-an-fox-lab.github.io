@@ -194,11 +194,33 @@ async function checkAppVersion() {
     const micSelectA = document.getElementById('micSelectA'), micSelectB = document.getElementById('micSelectB');
     const canvas = document.getElementById('oscilloscope'), canvasCtx = canvas.getContext('2d', { alpha: false });
     const settingsDropdown = document.getElementById('settingsDropdown'), settingsMenu = document.getElementById('settingsMenu');
+    const featuresDropdown = document.getElementById('featuresDropdown'), btnFeatures = document.getElementById('btnFeatures');
 
     window.resetButton = resetButton;
 
+    function closeFeaturesDropdown() {
+        if (featuresDropdown) featuresDropdown.classList.remove('open');
+        const ap = document.getElementById('analysisPointDropdown');
+        if (ap) ap.classList.remove('open');
+    }
+    window.closeFeaturesDropdown = closeFeaturesDropdown;
+
+    if (btnFeatures && featuresDropdown) {
+        btnFeatures.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (settingsDropdown) settingsDropdown.classList.remove('open');
+            featuresDropdown.classList.toggle('open');
+        });
+        document.addEventListener('click', (e) => {
+            if (!featuresDropdown.contains(e.target)) {
+                closeFeaturesDropdown();
+            }
+        });
+    }
+
     if (btnCalib) {
         btnCalib.addEventListener('click', () => {
+            closeFeaturesDropdown();
             openCalibModal();
         });
     }
@@ -384,7 +406,7 @@ async function checkAppVersion() {
     }
 
     document.getElementById('settingsToggle').addEventListener('click', (e) => {
-        e.stopPropagation(); if (settingsDropdown.classList.toggle('open')) { requestAnimationFrame(() => settingsMenu.querySelectorAll('.settings-group.expanded .settings-group-items').forEach(g => updateSettingsPill(g, null, false))); }
+        e.stopPropagation(); closeFeaturesDropdown(); if (settingsDropdown.classList.toggle('open')) { requestAnimationFrame(() => settingsMenu.querySelectorAll('.settings-group.expanded .settings-group-items').forEach(g => updateSettingsPill(g, null, false))); }
     });
     document.addEventListener('click', (e) => { if (!settingsDropdown.contains(e.target)) settingsDropdown.classList.remove('open'); });
 
@@ -493,6 +515,7 @@ async function checkAppVersion() {
     }
 
     btnAnalysis.addEventListener('click', () => {
+        closeFeaturesDropdown();
         const displayMode = getDisplayMode();
         const mode = getActiveChannelMode();
         const surveyMode = modeSelect.value;
@@ -711,6 +734,7 @@ async function checkAppVersion() {
                     return;
                 }
                 if (isTwoSourceGraphAnalysisMode) {
+                    closeFeaturesDropdown();
                     resetManualAnalysisState();
                     infoMessageText.innerHTML = "Đã thoát chế độ phân tích điểm 2 nguồn.";
                     infoMessageText.style.color = "#0284c7";
@@ -727,6 +751,7 @@ async function checkAppVersion() {
                 return;
             }
             if (isManualAnalysisMode) {
+                closeFeaturesDropdown();
                 resetManualAnalysisState();
                 infoMessageText.innerHTML = "Đã thoát chế độ chọn 2 điểm.";
                 infoMessageText.style.color = "#0284c7";
@@ -746,7 +771,7 @@ async function checkAppVersion() {
     if (optPickTwoPoints) {
         optPickTwoPoints.addEventListener('click', (e) => {
             e.stopPropagation();
-            analysisPointDropdown.classList.remove('open');
+            closeFeaturesDropdown();
             isManualAnalysisMode = true;
             manualPoints = [];
             closeManualHud();
@@ -761,7 +786,7 @@ async function checkAppVersion() {
     if (optKinematicsGraphs) {
         optKinematicsGraphs.addEventListener('click', (e) => {
             e.stopPropagation();
-            analysisPointDropdown.classList.remove('open');
+            closeFeaturesDropdown();
             openKinematicsModal();
         });
     }
@@ -769,13 +794,13 @@ async function checkAppVersion() {
     if (optTwoSourcePoints) {
         optTwoSourcePoints.addEventListener('click', (e) => {
             e.stopPropagation();
-            analysisPointDropdown.classList.remove('open');
+            closeFeaturesDropdown();
             startTwoSourceGraphAnalysis();
         });
     }
 
     function openTwoSourceWithMode(targetMode) {
-        analysisPointDropdown.classList.remove('open');
+        closeFeaturesDropdown();
         if (isTwoSourceGraphAnalysisMode) {
             resetManualAnalysisState();
             drawFrame();

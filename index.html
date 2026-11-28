@@ -115,28 +115,33 @@
                 </div>
 
                 <button id="pauseButton" class="btn-green" disabled>Đo / Dừng</button>
-                <div class="analysis-point-dropdown" id="analysisPointDropdown">
-                    <button id="btnManualAnalysis" class="btn-purple" style="display: inline-block;" disabled
-                        title="Chọn chức năng phân tích đồ thị Kênh A (chế độ Tự dừng, 1 nguồn)">Phân tích đồ
-                        thị</button>
-                    <div class="analysis-point-menu" id="analysisPointMenu">
-                        <button type="button" class="ap-menu-item" id="optPickTwoPoints">1. Chọn 2 điểm đo T, f,
-                            Δφ</button>
-                        <button type="button" class="ap-menu-item" id="optKinematicsGraphs">2. Vẽ các đồ thị liên quan
-                            (u-t, v-t, a-t)</button>
-                        <button type="button" class="ap-menu-item" id="optTwoSourcePoints" style="display: none;">1.
-                            Phân tích điểm (Xác định T, f)</button>
-                        <button type="button" class="ap-menu-item" id="optTwoSourceOverlay" style="display: none;">2.
-                            Ghép sóng (Tính độ lệch pha Δφ)</button>
-                        <button type="button" class="ap-menu-item" id="optTwoSourceSum" style="display: none;">3. Tổng
-                            hợp sóng (u = uA + uB)</button>
+                <div class="features-dropdown" id="featuresDropdown">
+                    <button type="button" id="btnFeatures" class="btn-purple">Tính năng</button>
+                    <div class="features-dropdown-menu" id="featuresMenu">
+                        <button id="btnAnalysis" class="btn-slate feature-menu-btn" disabled>Xử lý nguồn âm</button>
+                        <div class="analysis-point-dropdown" id="analysisPointDropdown">
+                            <button id="btnManualAnalysis" class="btn-purple" style="display: inline-block;" disabled
+                                title="Chọn chức năng phân tích đồ thị Kênh A (chế độ Tự dừng, 1 nguồn)">Phân tích đồ
+                                thị</button>
+                            <div class="analysis-point-menu" id="analysisPointMenu">
+                                <button type="button" class="ap-menu-item" id="optPickTwoPoints">1. Chọn 2 điểm đo T, f,
+                                    Δφ</button>
+                                <button type="button" class="ap-menu-item" id="optKinematicsGraphs">2. Vẽ các đồ thị liên quan
+                                    (u-t, v-t, a-t)</button>
+                                <button type="button" class="ap-menu-item" id="optTwoSourcePoints" style="display: none;">1.
+                                    Phân tích điểm (Xác định T, f)</button>
+                                <button type="button" class="ap-menu-item" id="optTwoSourceOverlay" style="display: none;">2.
+                                    Ghép sóng (Tính độ lệch pha Δφ)</button>
+                                <button type="button" class="ap-menu-item" id="optTwoSourceSum" style="display: none;">3. Tổng
+                                    hợp sóng (u = uA + uB)</button>
+                            </div>
+                        </div>
+                        <button id="btnOscCalib" class="btn-orange feature-menu-btn" style="display: none;" onclick="if (window.closeFeaturesDropdown) window.closeFeaturesDropdown(); openOscCalibModal()">Hiệu
+                            chỉnh biên độ</button>
+                        <button id="btnCalib" class="btn-orange feature-menu-btn" style="display: none;">Hiệu chuẩn</button>
                     </div>
                 </div>
                 <button id="resetButton" class="btn-orange">Làm mới</button>
-                <button id="btnOscCalib" class="btn-orange" style="display: none;" onclick="openOscCalibModal()">Hiệu
-                    chỉnh biên độ</button>
-                <button id="btnCalib" class="btn-orange" style="display: none;">Hiệu chuẩn</button>
-                <button id="btnAnalysis" class="btn-slate" disabled>Xử lý nguồn âm</button>
                 <button id="btnExportReport" class="btn-blue" onclick="navigateToStandaloneReport()"
                     title="Mở trang phiếu báo cáo thí nghiệm A4 (report.html)">Xuất báo cáo</button>
                 <button id="fullscreenButton" class="btn-slate" onclick="toggleFullScreen()">Mở rộng</button>
