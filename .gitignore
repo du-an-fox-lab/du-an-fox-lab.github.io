@@ -23,6 +23,7 @@ desktop.ini
 # Không đẩy lên GitHub Public để tránh bị lộ key:
 CodechatboxFoxlab.txt
 codechatbox_FOX-lab.txt
+codechatbox_FOX-lab.gs
 
 # File tài liệu báo cáo & script build (chỉ lưu cục bộ, không đẩy lên repo code)
 *.docx
