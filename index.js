@@ -2309,15 +2309,13 @@ async function checkAppVersion() {
         const mode = getActiveChannelMode();
 
         if (mode === '2') {
-            const subH = height / 2;
             if (clickX >= leftMargin && clickX <= width - rightMargin) {
                 let barWidth = chartW / 120;
                 let index = Math.floor((clickX - leftMargin) / barWidth);
-                if (clickY < subH) {
-                    if (index >= 0 && index < dbHistoryA.length) { selectedBarIndexA = index; if (isPaused) drawFrame(); }
-                } else {
-                    if (index >= 0 && index < dbHistoryB.length) { selectedBarIndexB = index; if (isPaused) drawFrame(); }
-                }
+                let changed = false;
+                if (index >= 0 && index < dbHistoryA.length) { selectedBarIndexA = index; changed = true; }
+                if (index >= 0 && index < dbHistoryB.length) { selectedBarIndexB = index; changed = true; }
+                if (changed && isPaused) drawFrame();
             }
         } else {
             if (clickX >= leftMargin && clickX <= width - rightMargin && dbHistoryA.length > 0) {
@@ -2516,18 +2514,31 @@ async function checkAppVersion() {
             }
         }
 
-        let phaseRad = (trueShift / samplesPerCycle) * 2 * Math.PI;
+        let phaseRad = -(trueShift / samplesPerCycle) * 2 * Math.PI;
         while (phaseRad > Math.PI) phaseRad -= 2 * Math.PI;
         while (phaseRad < -Math.PI) phaseRad += 2 * Math.PI;
         return phaseRad;
     }
 
-    function computeFFT(realArray) {
+    function computeFFT(realArray, useHannWindow = false) {
         let n = realArray.length, p = 1; while (p < n) p *= 2;
-        let x = new Float32Array(p); x.set(realArray); let y = new Float32Array(p); let j = 0;
+        let x = new Float32Array(p);
+        if (useHannWindow && n > 1) {
+            for (let i = 0; i < n; i++) {
+                x[i] = realArray[i] * 0.5 * (1 - Math.cos(2 * Math.PI * i / (n - 1)));
+            }
+        } else {
+            x.set(realArray);
+        }
+        let y = new Float32Array(p); let j = 0;
         for (let i = 0; i < p - 1; i++) { if (i < j) { let tx = x[i]; x[i] = x[j]; x[j] = tx; } let m = p >> 1; while (m >= 1 && j >= m) { j -= m; m >>= 1; } j += m; }
         for (let l = 1; l < p; l <<= 1) { let wk1r = Math.cos(Math.PI / l), wk1i = -Math.sin(Math.PI / l); for (let i = 0; i < p; i += l << 1) { let wr = 1, wi = 0; for (let k = 0; k < l; k++) { let tr = wr * x[i + k + l] - wi * y[i + k + l], ti = wr * y[i + k + l] + wi * x[i + k + l]; x[i + k + l] = x[i + k] - tr; y[i + k + l] = y[i + k] - ti; x[i + k] += tr; y[i + k] += ti; let wtemp = wr; wr = wr * wk1r - wi * wk1i; wi = wtemp * wk1i + wi * wk1r; } } }
-        let magnitudes = new Float32Array(p / 2); for (let i = 0; i < p / 2; i++) { magnitudes[i] = Math.hypot(x[i], y[i]) / (p / 2); } return magnitudes;
+        let magnitudes = new Float32Array(p / 2);
+        const dcDiv = useHannWindow ? (n * 0.5) : p;
+        const acDiv = useHannWindow ? (n * 0.25) : (p / 2);
+        magnitudes[0] = Math.hypot(x[0], y[0]) / dcDiv;
+        for (let i = 1; i < p / 2; i++) { magnitudes[i] = Math.hypot(x[i], y[i]) / acDiv; }
+        return magnitudes;
     }
 
     function findZeroCrossingOffset(cfg, currentIndex, samplesNeeded) {
@@ -2936,6 +2947,137 @@ async function checkAppVersion() {
         }
     }
 
+    function renderCombinedDualDbChart(ctx, dbHistA, dbHistB, selIdxA, selIdxB, boxX, boxY, boxW, boxH) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+
+        const bottomPadding = 42;
+        const topPadding = 25;
+        const leftPadding = 55;
+        const rightPadding = 20;
+        const chartH = boxH - topPadding - bottomPadding;
+        const chartW = boxW - leftPadding - rightPadding;
+
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const dbTicks = [30, 52.5, 75, 97.5, 120];
+        for (let i = 0; i < dbTicks.length; i++) {
+            let dbStep = dbTicks[i];
+            let y = (boxY + boxH - bottomPadding) - ((dbStep - 30) / 90) * chartH;
+            ctx.moveTo(boxX + leftPadding, y); ctx.lineTo(boxX + boxW - rightPadding, y);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '600 10px "Inter", sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(`${dbStep} dB`, boxX + leftPadding - 6, y + 3);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(boxX + leftPadding, boxY + boxH - bottomPadding); ctx.lineTo(boxX + boxW - rightPadding, boxY + boxH - bottomPadding);
+        ctx.moveTo(boxX + leftPadding, boxY + topPadding); ctx.lineTo(boxX + leftPadding, boxY + boxH - bottomPadding);
+        ctx.stroke();
+
+        ctx.font = 'bold 11px "Be Vietnam Pro", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#dc2626';
+        const titleA = 'KÊNH A (Đỏ)';
+        ctx.fillText(titleA, boxX + leftPadding + 6, boxY + topPadding - 10);
+        const wTitleA = ctx.measureText(titleA).width;
+        ctx.fillStyle = '#2563eb';
+        const titleB = ' & KÊNH B (Xanh)';
+        ctx.fillText(titleB, boxX + leftPadding + 6 + wTitleA, boxY + topPadding - 10);
+        const wTitleB = ctx.measureText(titleB).width;
+        ctx.fillStyle = '#0f172a';
+        ctx.fillText(' - MỨC CƯỜNG ĐỘ ÂM CHUNG (dB)', boxX + leftPadding + 6 + wTitleA + wTitleB, boxY + topPadding - 10);
+
+        const maxLen = Math.max(dbHistA.length, dbHistB.length);
+        if (maxLen > 0) {
+            const slotWidth = chartW / 120;
+            const subBarW = Math.max(1.5, (slotWidth - 1.5) / 2);
+            const refHist = (dbHistA.length >= dbHistB.length) ? dbHistA : dbHistB;
+
+            ctx.fillStyle = '#475569';
+            ctx.font = '500 9.5px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+
+            for (let i = 0; i < refHist.length; i += 30) {
+                let x = boxX + leftPadding + i * slotWidth + slotWidth / 2;
+                ctx.beginPath();
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 1;
+                ctx.moveTo(x, boxY + boxH - bottomPadding);
+                ctx.lineTo(x, boxY + boxH - bottomPadding + 4);
+                ctx.stroke();
+
+                let curElapsed = refHist[i].elapsedMs !== undefined ? refHist[i].elapsedMs : (i * 50);
+                let timeStr = curElapsed >= 1000 ? `${(curElapsed / 1000).toFixed(1)} s` : `${curElapsed} ms`;
+                ctx.fillText(timeStr, x, boxY + boxH - bottomPadding + 16);
+            }
+
+            for (let i = 0; i < maxLen; i++) {
+                let slotX = boxX + leftPadding + i * slotWidth;
+                if (i < dbHistA.length) {
+                    let itemA = dbHistA[i];
+                    let barHA = ((itemA.db - 30) / 90) * chartH;
+                    let yA = (boxY + boxH - bottomPadding) - barHA;
+                    let isSelA = (i === selIdxA);
+                    ctx.fillStyle = isSelA ? '#f59e0b' : ((itemA.db > SAFETY_THRESHOLD_DB) ? '#ea580c' : '#dc2626');
+                    ctx.fillRect(slotX, yA, subBarW, barHA);
+                    if (isSelA) {
+                        ctx.strokeStyle = '#b45309';
+                        ctx.lineWidth = 1.5;
+                        ctx.strokeRect(slotX, yA, subBarW, barHA);
+                    }
+                }
+                if (i < dbHistB.length) {
+                    let itemB = dbHistB[i];
+                    let barHB = ((itemB.db - 30) / 90) * chartH;
+                    let xB = slotX + subBarW + 0.5;
+                    let yB = (boxY + boxH - bottomPadding) - barHB;
+                    let isSelB = (i === selIdxB);
+                    ctx.fillStyle = isSelB ? '#f59e0b' : ((itemB.db > SAFETY_THRESHOLD_DB) ? '#ea580c' : '#2563eb');
+                    ctx.fillRect(xB, yB, subBarW, barHB);
+                    if (isSelB) {
+                        ctx.strokeStyle = '#b45309';
+                        ctx.lineWidth = 1.5;
+                        ctx.strokeRect(xB, yB, subBarW, barHB);
+                    }
+                }
+            }
+
+            let activeIdx = (selIdxA >= 0 && selIdxA < dbHistA.length) ? selIdxA : ((selIdxB >= 0 && selIdxB < dbHistB.length) ? selIdxB : -1);
+            if (activeIdx >= 0) {
+                let itemA = activeIdx < dbHistA.length ? dbHistA[activeIdx] : null;
+                let itemB = activeIdx < dbHistB.length ? dbHistB[activeIdx] : null;
+                let maxDb = Math.max(itemA ? itemA.db : 30, itemB ? itemB.db : 30);
+                let selX = boxX + leftPadding + activeIdx * slotWidth + slotWidth / 2;
+                let selY = (boxY + boxH - bottomPadding) - ((maxDb - 30) / 90) * chartH;
+                let refItem = itemA || itemB;
+                let curElapsed = (refItem && refItem.elapsedMs !== undefined) ? refItem.elapsedMs : (activeIdx * 50);
+                let timeStr = curElapsed >= 1000 ? `${(curElapsed / 1000).toFixed(2)} s` : `${curElapsed} ms`;
+                let parts = [];
+                if (itemA) parts.push(`A: ${itemA.db.toFixed(1)} dB`);
+                if (itemB) parts.push(`B: ${itemB.db.toFixed(1)} dB`);
+                let tooltipText = ` ${parts.join(' | ')} | t = ${timeStr}`;
+
+                ctx.save();
+                ctx.font = 'bold 11px "Be Vietnam Pro", sans-serif';
+                let tWidth = ctx.measureText(tooltipText).width + 12;
+                let ttX = Math.min(boxW - tWidth - 10, Math.max(10, selX - tWidth / 2));
+                let ttY = Math.max(boxY + 5, selY - 28);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+                ctx.fillRect(ttX, ttY, tWidth, 22);
+                ctx.fillStyle = '#38bdf8';
+                ctx.textAlign = 'left';
+                ctx.fillText(tooltipText, ttX + 6, ttY + 15);
+                ctx.restore();
+            }
+        }
+    }
+
     function drawDbBarChart(ctx, width, height) {
         ctx.fillStyle = '#f8fafc';
         ctx.fillRect(0, 0, width, height);
@@ -2971,9 +3113,7 @@ async function checkAppVersion() {
         }
 
         if (mode === '2') {
-            let subH = height / 2;
-            renderSingleDbChart(ctx, dbHistoryA, selectedBarIndexA, 'KÊNH A - MỨC CƯỜNG ĐỘ ÂM (dB)', '#dc2626', 0, 0, width, subH);
-            renderSingleDbChart(ctx, dbHistoryB, selectedBarIndexB, 'KÊNH B - MỨC CƯỜNG ĐỘ ÂM (dB)', '#2563eb', 0, subH, width, subH);
+            renderCombinedDualDbChart(ctx, dbHistoryA, dbHistoryB, selectedBarIndexA, selectedBarIndexB, 0, 0, width, height);
         } else {
             renderSingleDbChart(ctx, dbHistoryA, selectedBarIndexA, 'KÊNH A - MỨC CƯỜNG ĐỘ ÂM (dB)', '#10b981', 0, 0, width, height);
         }
@@ -3971,6 +4111,9 @@ async function checkAppVersion() {
                         <div class="dist-card-sub">$10^{\\frac{L_A - L_B}{20}}$</div>
                     </div>
                 </div>
+                <div style="margin-top:8px; font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
+                    <b>Lưu ý vật lý trong phòng học:</b> Công thức $r = r_0 \\cdot 10^{(L_0-L)/20}$ giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm $L$ đo được cao hơn thực tế (khiến $r$ tính toán nhỏ hơn khoảng cách thật, nhất là khi $r$ lớn).
+                </div>
             `;
         } else {
             if (dbHistoryA.length === 0) {
@@ -3999,6 +4142,9 @@ async function checkAppVersion() {
                         <div class="dist-card-value"style="color:#ef4444;">${dist.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
                         <div class="dist-card-sub">Theo mốc chuẩn tại chỗ: $L_0 = ${L0.toFixed(1)}\\text{ dB}$ tại $r_0 = ${r0}\\text{ m}$ ($L_{tb} = ${avgDb.toFixed(1)}\\text{ dB}$)</div>
                     </div>
+                </div>
+                <div style="margin-top:8px; font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
+                    <b>Lưu ý vật lý trong phòng học:</b> Công thức $r = r_0 \\cdot 10^{(L_0-L)/20}$ giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm $L$ đo được cao hơn thực tế (khiến $r$ tính toán nhỏ hơn khoảng cách thật, nhất là khi $r$ lớn).
                 </div>
             `;
         }
@@ -4709,7 +4855,7 @@ async function checkAppVersion() {
         const phaseStatusEl = document.getElementById('hudPhaseStatus');
         if (phaseStatusEl) {
             let diffF = Math.abs(freqA - freqB);
-            if (freqA > 10 && freqB > 10 && diffF > 3.0) {
+            if (freqA > 10 && freqB > 10 && diffF > 0.5) {
                 phaseStatusEl.innerText = `Khác tần số (Sóng phách f_phách = ${diffF.toFixed(1)} Hz)`;
             } else if (freqA > 0 || freqB > 0) {
                 const absPhi = Math.abs(phaseRad);
@@ -4725,13 +4871,20 @@ async function checkAppVersion() {
         const sumLine = document.getElementById('eqSumLine');
         if (sumLine) {
             let diff = Math.abs(freqA - freqB);
-            if (freqA > 10 && freqB > 10 && diff > 3.0) {
+            let a1 = parseFloat(ampA) || 0;
+            let a2 = parseFloat(ampB) || 0;
+            if (freqA > 10 && freqB > 10 && diff > 0.5) {
                 let f_beat = diff.toFixed(1);
                 let f_carrier = ((freqA + freqB) / 2).toFixed(1);
-                sumLine.innerHTML = `Đồ thị tổng hợp (Sóng Phách): <span class="math-symbol" style="color:#a78bfa;">u = 2A·cos(2π·${(diff/2).toFixed(1)}·t)·cos(2π·${f_carrier}·t) &rarr; f<sub>phách</sub> = ${f_beat} Hz</span>`;
+                let isNearEqualAmp = Math.max(a1, a2) > 0 && Math.abs(a1 - a2) <= 0.1 * Math.max(a1, a2);
+                if (isNearEqualAmp) {
+                    sumLine.innerHTML = `Đồ thị tổng hợp (Sóng Phách): <span class="math-symbol" style="color:#a78bfa;">u = 2A·cos(2π·${(diff/2).toFixed(2)}·t)·cos(2π·${f_carrier}·t) &rarr; f<sub>phách</sub> = ${f_beat} Hz</span>`;
+                } else {
+                    let aMin = Math.abs(a1 - a2).toFixed(2);
+                    let aMax = (a1 + a2).toFixed(2);
+                    sumLine.innerHTML = `Đồ thị tổng hợp (Sóng Phách biên độ lệch): <span class="math-symbol" style="color:#a78bfa;">u = ${a1.toFixed(2)}·cos(2π·${freqA.toFixed(1)}·t) + ${a2.toFixed(2)}·cos(2π·${freqB.toFixed(1)}·t) &rarr; f<sub>phách</sub> = ${f_beat} Hz (A<sub>bao</sub>: ${aMin}–${aMax})</span>`;
+                }
             } else {
-                let a1 = parseFloat(ampA) || 0;
-                let a2 = parseFloat(ampB) || 0;
                 let sum_amp_sq = a1 * a1 + a2 * a2 + 2 * a1 * a2 * Math.cos(phaseRad);
                 let sum_amp = Math.sqrt(Math.max(0, sum_amp_sq)).toFixed(2);
                 let phi_sum = Math.atan2(a2 * Math.sin(phaseRad), a1 + a2 * Math.cos(phaseRad));

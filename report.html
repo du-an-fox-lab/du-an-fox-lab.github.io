@@ -553,6 +553,63 @@
             border-bottom: 1px dashed #cbd5e1;
         }
 
+        .graph-card-title-wrap {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .graph-source-badge {
+            display: inline-block;
+            padding: 1px 7px;
+            border-radius: 4px;
+            font-size: 8.8pt;
+            font-weight: 700;
+            line-height: 1.35;
+        }
+
+        .graph-source-badge.is-real {
+            background: #ecfdf5;
+            color: #047857;
+            border: 1px solid #6ee7b7;
+        }
+
+        .graph-source-badge.is-sim {
+            background: #fefce8;
+            color: #92400e;
+            border: 1px solid #fcd34d;
+        }
+
+        .physics-eval-box {
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            border-radius: 6px;
+            padding: 8px 12px;
+            margin-bottom: 10px;
+            font-size: 10.2pt;
+            line-height: 1.5;
+            color: #0f172a;
+            break-inside: avoid;
+        }
+
+        .physics-eval-title {
+            font-weight: 700;
+            color: #0f172a;
+            margin-bottom: 4px;
+            text-transform: uppercase;
+            font-size: 9.8pt;
+        }
+
+        .physics-eval-list {
+            margin: 0;
+            padding-left: 18px;
+        }
+
+        .physics-eval-list li {
+            margin-bottom: 3px;
+        }
+
         .graph-card canvas {
             width: auto;
             max-width: 100%;
@@ -1461,6 +1518,15 @@
             <div class="part-title">
                 <span>PHẦN V. NHẬN XÉT CHUNG VÀ ĐÁNH GIÁ KẾT QUẢ THÍ NGHIỆM</span>
             </div>
+            <div class="physics-eval-box" contenteditable="true" id="physicsEvalNotes" oninput="schedulePersistReportEdits()">
+                <div class="physics-eval-title">V.1. Đánh giá sai số Vật lý &amp; Mô hình xử lý tín hiệu</div>
+                <ol class="physics-eval-list">
+                    <li><b>Kiểm soát AGC &amp; bộ lọc phần cứng:</b> Hệ thống tắt <code>echoCancellation</code>, <code>noiseSuppression</code>, <code>autoGainControl</code> ở tầng thu <code>getUserMedia</code>, áp dụng lọc thông dải 45–3000 Hz bằng bộ lọc IIR bậc 2 và cho phép hiệu chuẩn hệ số biên độ độc lập theo từng kênh để hạn chế méo biên độ và trôi pha phần cứng.</li>
+                    <li><b>Giới hạn mô hình khoảng cách từ mức cường độ âm (dB):</b> Công thức <i>r = r<sub>0</sub> · 10<sup>(L<sub>0</sub> − L)/20</sup></i> giả định nguồn điểm truyền âm trong không gian tự do không phản xạ; trong phòng học có tường, trần và bàn ghế phản xạ âm, sóng dội làm <i>L</i> đo được lớn hơn lý thuyết nên <i>r</i> tính toán có xu hướng nhỏ hơn khoảng cách thực (càng rõ khi đặt micro xa nguồn).</li>
+                    <li><b>Phân tích phổ FFT &amp; 2 nguồn đồng thời:</b> Dùng cửa sổ Hann kết hợp nội suy đỉnh parabol để giảm rò rỉ phổ; khi thu 2 kênh hoặc 2 micro rời, độ trễ lấy mẫu phần cứng và nhiễu nền tạo sai lệch pha tĩnh Δφ và dao động biên độ tức thời, cần đo trong môi trường ít dội âm và lấy trung bình nhiều chu kì.</li>
+                    <li><b>Đóng góp cốt lõi về mặt Vật lý:</b> Xây dựng mô hình đo lường sóng âm định lượng gồm tách thành phần dao động điều hòa bằng tự tương quan/cửa sổ Hann, tính vận tốc/gia tốc tức thời qua sai phân trung tâm bậc 4 pha bằng 0 (zero-phase), đo độ lệch pha bằng tương quan chéo nội suy parabol và mô hình hóa sóng tổng hợp / sóng phách theo nguyên lý chồng chất sóng.</li>
+                </ol>
+            </div>
             <div class="notes-box" contenteditable="true" id="studentNotes" oninput="schedulePersistReportEdits()">
                 1. Kết luận về các đại lượng đặc trưng của sóng âm khảo sát (chu kì, tần số, đồ thị liên quan u–v–a, phổ
                 họa âm, mức cường độ âm và so sánh 2 nguồn âm):
@@ -1976,6 +2042,12 @@
             const isB = /b|2/i.test(kenh);
             const cls = isB ? "ch-badge ch-badge-b" : "ch-badge ch-badge-a";
             return ` <span class="${cls}">${kenh}</span>`;
+        }
+
+        function renderGraphSourceBadgeHtml(isRealMeasurement) {
+            return isRealMeasurement
+                ? `<span class="graph-source-badge is-real">Đo thực tế từ nguồn âm</span>`
+                : `<span class="graph-source-badge is-sim">Mô phỏng từ bảng số liệu</span>`;
         }
 
         function computePayloadFingerprint(data) {
@@ -3369,7 +3441,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình I.1.${idx + 1}. Đồ thị 1 nguồn – Lần đo ${idx + 1}${chSuffix} (N = ${N})</span>
+ <span class="graph-card-title-wrap"><span>Hình I.1.${idx + 1}. Đồ thị 1 nguồn – Lần đo ${idx + 1}${chSuffix} (N = ${N})</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan1_1Nguon_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="560" height="185"></canvas>
@@ -3482,7 +3554,7 @@
                     const cIdB = `canvasOsc2B_${idx}`;
                     card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình I.3.${idx + 1}. Đồ thị 2 nguồn – Lần đo ${idx + 1} (Kênh A &amp; Kênh B)</span>
+ <span class="graph-card-title-wrap"><span>Hình I.3.${idx + 1}. Đồ thị 2 nguồn – Lần đo ${idx + 1} (Kênh A &amp; Kênh B)</span>${renderGraphSourceBadgeHtml(Boolean(pair.a.imageBase64 || pair.b.imageBase64))}</span>
  </div>
  <div class="dual-canvas-pair">
  <div class="dual-canvas-sub">
@@ -3511,7 +3583,7 @@
                     const canvasId = `canvasOsc2_${idx}`;
                     card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình I.3.${idx + 1}. Đồ thị 2 nguồn – Lần đo ${idx + 1} (So sánh Kênh A &amp; Kênh B)</span>
+ <span class="graph-card-title-wrap"><span>Hình I.3.${idx + 1}. Đồ thị 2 nguồn – Lần đo ${idx + 1} (So sánh Kênh A &amp; Kênh B)</span>${renderGraphSourceBadgeHtml(Boolean(sharedImg))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan1_2Nguon_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="620" height="195"></canvas>
@@ -3644,7 +3716,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình II.1.${idx + 1}. Đồ thị khảo sát 1 nguồn – Lần ${idx + 1}${chSuffix}</span>
+ <span class="graph-card-title-wrap"><span>Hình II.1.${idx + 1}. Đồ thị khảo sát 1 nguồn – Lần ${idx + 1}${chSuffix}</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan2_DoThiLienQuan_1Nguon_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="580" height="190"></canvas>
@@ -3819,7 +3891,7 @@
                     card.className = "graph-card";
                     card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình II.1.${idx + 1}. Đồ thị ghép sóng &amp; độ lệch pha – Lần ${idx + 1}</span>
+ <span class="graph-card-title-wrap"><span>Hình II.1.${idx + 1}. Đồ thị ghép sóng &amp; độ lệch pha – Lần ${idx + 1}</span>${renderGraphSourceBadgeHtml(Boolean(ovImg))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan2_II1_GhepSong_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="620" height="190"></canvas>
@@ -3850,7 +3922,7 @@
                     card.className = "graph-card";
                     card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình II.2.${idx + 1}. Đồ thị tổng sóng u(t) = u₁(t) + u₂(t) – Lần ${idx + 1}</span>
+ <span class="graph-card-title-wrap"><span>Hình II.2.${idx + 1}. Đồ thị tổng sóng u(t) = u₁(t) + u₂(t) – Lần ${idx + 1}</span>${renderGraphSourceBadgeHtml(Boolean(smImg))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan2_II2_TongSong_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="620" height="190"></canvas>
@@ -4309,7 +4381,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình III.1.${idx + 1}. Phổ FFT 1 nguồn – ${row.nguon}</span>
+ <span class="graph-card-title-wrap"><span>Hình III.1.${idx + 1}. Phổ FFT 1 nguồn – ${row.nguon}</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan3_1Nguon_STT${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="560" height="185"></canvas>
@@ -4392,7 +4464,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình IV.1.${idx + 1}. Mức cường độ âm – ${row.viTri} (r = ${Number(row.r).toFixed(2)} m)</span>
+ <span class="graph-card-title-wrap"><span>Hình IV.1.${idx + 1}. Mức cường độ âm – ${row.viTri} (r = ${Number(row.r).toFixed(2)} m)</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan4_1Nguon_Diem${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="560" height="175"></canvas>
@@ -4477,7 +4549,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span>Hình IV.3.${idx + 1}. Mức cường độ âm 2 nguồn – ${locName}</span>
+ <span class="graph-card-title-wrap"><span>Hình IV.3.${idx + 1}. Mức cường độ âm 2 nguồn – ${locName}</span>${renderGraphSourceBadgeHtml(Boolean(sharedImg))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan4_2Nguon_Diem${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="580" height="185"></canvas>
