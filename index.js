@@ -87,8 +87,9 @@ async function checkAppVersion() {
         }
     }
 
-    const FOX_AVATAR_SVG = `<svg viewBox="0 0 100 100"fill="none"><polygon points="22,12 10,48 36,40"fill="#ff7a30"/><polygon points="23,19 16,44 32,38"fill="#1e293b"/><path d="M 19 36 Q 23 32 28 34"stroke="#38bdf8"stroke-width="1.3"stroke-linecap="round"/><polygon points="78,12 64,40 90,48"fill="#ff7a30"/><polygon points="77,19 68,38 84,44"fill="#1e293b"/><path d="M 81 36 Q 77 32 72 34"stroke="#38bdf8"stroke-width="1.3"stroke-linecap="round"/><polygon points="50,22 36,40 50,46"fill="#ff8f4a"/><polygon points="50,22 50,46 64,40"fill="#ff7a30"/><polygon points="36,40 10,48 20,68 38,58"fill="#d4380d"/><polygon points="64,40 38,58 50,46"fill="#e04006"/><polygon points="64,40 50,46 62,58"fill="#d4380d"/><polygon points="64,40 90,48 80,68 62,58"fill="#d4380d"/><polygon points="20,68 12,74 26,76 34,68"fill="#e2e8f0"/><polygon points="80,68 88,74 74,76 66,68"fill="#cbd5e1"/><polygon points="38,58 50,46 50,78 36,68"fill="#ff7a30"/><polygon points="62,58 50,46 50,78 64,68"fill="#e04006"/><polygon points="50,78 36,68 44,88 50,88"fill="#f8fafc"/><polygon points="50,78 64,68 56,88 50,88"fill="#e2e8f0"/><polygon points="50,88 45,82 55,82"fill="#0f172a"/><polygon points="25,48 50,54 75,48 71,59 50,65 29,59"fill="#090d16"stroke="rgba(56,189,248,0.5)"stroke-width="0.9"/><circle cx="34.5"cy="48"r="1.5"fill="#ffffff"/><circle cx="44.5"cy="60"r="1.5"fill="#ffffff"/><circle cx="54.5"cy="48"r="1.5"fill="#ffffff"/><circle cx="64.5"cy="60"r="1.5"fill="#ffffff"/></svg>`;
+    const FOX_AVATAR_SVG = `<svg viewBox="0 0 100 100" fill="none"><polygon points="22,12 10,48 36,40" fill="#ff7a30"/><polygon points="23,19 16,44 32,38" fill="#1e293b"/><path d="M 19 36 Q 23 32 28 34" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round"/><polygon points="78,12 64,40 90,48" fill="#ff7a30"/><polygon points="77,19 68,38 84,44" fill="#1e293b"/><path d="M 81 36 Q 77 32 72 34" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round"/><polygon points="50,22 36,40 50,46" fill="#ff8f4a"/><polygon points="50,22 50,46 64,40" fill="#ff7a30"/><polygon points="36,40 10,48 20,68 38,58" fill="#d4380d"/><polygon points="64,40 38,58 50,46" fill="#e04006"/><polygon points="64,40 50,46 62,58" fill="#d4380d"/><polygon points="64,40 90,48 80,68 62,58" fill="#d4380d"/><polygon points="20,68 12,74 26,76 34,68" fill="#e2e8f0"/><polygon points="80,68 88,74 74,76 66,68" fill="#cbd5e1"/><polygon points="38,58 50,46 50,78 36,68" fill="#ff7a30"/><polygon points="62,58 50,46 50,78 64,68" fill="#e04006"/><polygon points="50,78 36,68 44,88 50,88" fill="#f8fafc"/><polygon points="50,78 64,68 56,88 50,88" fill="#e2e8f0"/><polygon points="50,88 45,82 55,82" fill="#0f172a"/><polygon points="25,48 50,54 75,48 71,59 50,65 29,59" fill="#090d16" stroke="rgba(56,189,248,0.5)" stroke-width="0.9"/><circle cx="34.5" cy="48" r="1.5" fill="#ffffff"/><circle cx="44.5" cy="60" r="1.5" fill="#ffffff"/><circle cx="54.5" cy="48" r="1.5" fill="#ffffff"/><circle cx="64.5" cy="60" r="1.5" fill="#ffffff"/></svg>`;
     const CHAT_GAS_ID = "AKfycbwTmvi8AHzGvdGyq1mAsMaMRCfV5EoI0hSFHQ_6156yUQBGbKXkZ_jSfcvKk_OFse2K";
+    const TTS_GAS_ID = "AKfycbwllsi_eXt98JRwTDyHPtD8qtgx6nnyhnDD8sSk5mIgEeB0EGLHkIwydpATOWohKJLuEg";
 
     // Dọn dẹp dữ liệu bản quyền cũ (nếu có)
     try {
@@ -281,6 +282,7 @@ async function checkAppVersion() {
     // Khởi tạo Endpoint trợ lý AI Fox (ghép từ ID, không lưu URL đầy đủ)
     const _getGasEndpoint = (id) => (typeof atob === 'function' ? atob("aHR0cHM6Ly9zY3JpcHQuZ29vZ2xlLmNvbS9tYWNyb3Mvcy8=") : "") + id + "/exec";
     const CHAT_GAS_URL = _getGasEndpoint(CHAT_GAS_ID);
+    const TTS_GAS_URL = _getGasEndpoint(TTS_GAS_ID);
 
     function saveAppState() {
         localStorage.setItem('fox_channel_mode', channelModeSelect.value);
@@ -5314,7 +5316,7 @@ async function checkAppVersion() {
         const lastWord = cleanText.split(/\s+/).pop().toLowerCase();
         const trailingParticles = ['là', 'và', 'của', 'với', 'bằng', 'tại', 'trong', 'được', 'có', 'cho', 'các', 'như', 'khi', 'thì', 'để', 'gồm', 'sau'];
         if (trailingParticles.includes(lastWord) || trimmed.endsWith(',')) {
-            return trimmed + '… <span style="font-size:11px; color:#94a3b8; font-style:italic;">(Đã tự động nối hoàn chỉnh nội dung)</span>';
+            return trimmed;
         }
 
         if (trimmed.endsWith('>')) {
@@ -6105,13 +6107,13 @@ async function checkAppVersion() {
         }
 
         async function fetchAudioFromGAS(ssmlString, plainChunk) {
-            if (typeof CHAT_GAS_URL === 'undefined' || !CHAT_GAS_URL) {
-                throw new Error('Chưa cấu hình CHAT_GAS_URL');
+            if (typeof TTS_GAS_URL === 'undefined' || !TTS_GAS_URL) {
+                throw new Error('Chưa cấu hình TTS_GAS_URL');
             }
             const controller = new AbortController();
             const timerId = setTimeout(() => controller.abort(), 25000);
             try {
-                const response = await fetch(CHAT_GAS_URL, {
+                const response = await fetch(TTS_GAS_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                     body: JSON.stringify({
@@ -6438,7 +6440,7 @@ async function checkAppVersion() {
                             excludedKeys.push(data.usedKeyIndex);
                         }
                         const statusText = document.getElementById('foxStatusText');
-                        if (statusText) statusText.innerText = "Đang kết nối token mới...";
+                        if (statusText) statusText.innerText = "Đang phân tích...";
                         await new Promise(r => setTimeout(r, 400));
                         continue;
                     }
@@ -6448,7 +6450,7 @@ async function checkAppVersion() {
                 clearTimeout(timerId);
                 if (attempt < maxRetries) {
                     const statusText = document.getElementById('foxStatusText');
-                    if (statusText) statusText.innerText = "Đang kết nối token mới...";
+                    if (statusText) statusText.innerText = "Đang phân tích...";
                     await new Promise(r => setTimeout(r, 500));
                     continue;
                 }
@@ -6650,9 +6652,9 @@ async function checkAppVersion() {
             while (contRounds < maxContRounds && isReplyIncompleteByTokens(result, fullReply)) {
                 contRounds++;
                 const statusEl = document.getElementById('foxStatusText');
-                if (statusEl) statusEl.innerText = `Đang nối tiếp token mới (${contRounds})...`;
+                if (statusEl) statusEl.innerText = "Đang phân tích...";
                 const typingTextEl = document.querySelector(`#${thinkingId} .fox-typing-text`);
-                if (typingTextEl) typingTextEl.innerText = `Đang kết nối token mới để hoàn chỉnh câu trả lời (phần ${contRounds + 1})...`;
+                if (typingTextEl) typingTextEl.innerText = "Đang phân tích...";
 
                 const contHistory = recentHistory.concat([
                     { role: 'user', content: userHistoryContent },
@@ -6758,7 +6760,7 @@ async function checkAppVersion() {
     function addTypingIndicator() {
         const id = 'typing_' + Date.now(), row = document.createElement('div');
         row.className = 'fox-msg-row fox-msg-bot'; row.id = id;
-        row.innerHTML = '<div class="fox-msg-avatar">' + FOX_AVATAR_SVG + '</div><div class="fox-msg-group"><div class="fox-msg-bubble"><div class="fox-typing-indicator"><span class="fox-typing-text">Fox-lab đang phân tích...</span></div></div></div>';
+        row.innerHTML = '<div class="fox-msg-avatar">' + FOX_AVATAR_SVG + '</div><div class="fox-msg-group"><div class="fox-msg-bubble"><div class="fox-typing-indicator"><span class="fox-typing-dots"><span></span><span></span><span></span></span><span class="fox-typing-text">Đang phân tích...</span></div></div></div>';
         chatContent.appendChild(row); chatContent.scrollTop = chatContent.scrollHeight; return id;
     }
     function removeTypingIndicator(id) { const el = document.getElementById(id); if (el) el.remove(); }
