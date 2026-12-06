@@ -88,8 +88,8 @@ async function checkAppVersion() {
     }
 
     const FOX_AVATAR_SVG = `<svg viewBox="0 0 100 100" fill="none"><polygon points="22,12 10,48 36,40" fill="#ff7a30"/><polygon points="23,19 16,44 32,38" fill="#1e293b"/><path d="M 19 36 Q 23 32 28 34" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round"/><polygon points="78,12 64,40 90,48" fill="#ff7a30"/><polygon points="77,19 68,38 84,44" fill="#1e293b"/><path d="M 81 36 Q 77 32 72 34" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round"/><polygon points="50,22 36,40 50,46" fill="#ff8f4a"/><polygon points="50,22 50,46 64,40" fill="#ff7a30"/><polygon points="36,40 10,48 20,68 38,58" fill="#d4380d"/><polygon points="64,40 38,58 50,46" fill="#e04006"/><polygon points="64,40 50,46 62,58" fill="#d4380d"/><polygon points="64,40 90,48 80,68 62,58" fill="#d4380d"/><polygon points="20,68 12,74 26,76 34,68" fill="#e2e8f0"/><polygon points="80,68 88,74 74,76 66,68" fill="#cbd5e1"/><polygon points="38,58 50,46 50,78 36,68" fill="#ff7a30"/><polygon points="62,58 50,46 50,78 64,68" fill="#e04006"/><polygon points="50,78 36,68 44,88 50,88" fill="#f8fafc"/><polygon points="50,78 64,68 56,88 50,88" fill="#e2e8f0"/><polygon points="50,88 45,82 55,82" fill="#0f172a"/><polygon points="25,48 50,54 75,48 71,59 50,65 29,59" fill="#090d16" stroke="rgba(56,189,248,0.5)" stroke-width="0.9"/><circle cx="34.5" cy="48" r="1.5" fill="#ffffff"/><circle cx="44.5" cy="60" r="1.5" fill="#ffffff"/><circle cx="54.5" cy="48" r="1.5" fill="#ffffff"/><circle cx="64.5" cy="60" r="1.5" fill="#ffffff"/></svg>`;
-    const CHAT_GAS_ID = "AKfycbwTmvi8AHzGvdGyq1mAsMaMRCfV5EoI0hSFHQ_6156yUQBGbKXkZ_jSfcvKk_OFse2K";
-    const TTS_GAS_ID = "AKfycbwllsi_eXt98JRwTDyHPtD8qtgx6nnyhnDD8sSk5mIgEeB0EGLHkIwydpATOWohKJLuEg";
+    const CHAT_GAS_ID = "AKfycbwllsi_eXt98JRwTDyHPtD8qtgx6nnyhnDD8sSk5mIgEeB0EGLHkIwydpATOWohKJLuEg";
+    const TTS_GAS_ID = CHAT_GAS_ID;
 
     // Dọn dẹp dữ liệu bản quyền cũ (nếu có)
     try {
@@ -263,13 +263,112 @@ async function checkAppVersion() {
         return displayModeSelect ? displayModeSelect.value : 'oscilloscope';
     }
 
-    function calculateRMSdB(buffer, channel = 'A', isRaw = false) {
-        if (!buffer || buffer.length === 0) return 30.0;
-        let sum = 0;
-        for (let i = 0; i < buffer.length; i++) {
-            sum += buffer[i] * buffer[i];
+    function removeBufferDc(buffer) {
+        const n = buffer ? buffer.length : 0;
+        const ac = new Float32Array(n);
+        if (n === 0) return ac;
+        let mean = 0;
+        for (let i = 0; i < n; i++) mean += buffer[i];
+        mean /= n;
+        for (let i = 0; i < n; i++) ac[i] = buffer[i] - mean;
+        return ac;
+    }
+
+    function detectDbSourceToneHz(buffer, fs) {
+        if (!buffer || buffer.length < 512 || !(fs > 0)) return null;
+        const ac = removeBufferDc(buffer);
+        const mags = computeFFT(ac, true);
+        let p = 1; while (p < ac.length) p *= 2;
+        const binFreq = fs / p;
+        const minBin = Math.max(3, Math.ceil(70 / binFreq));
+        const maxBin = Math.min(mags.length - 3, Math.floor(2800 / binFreq));
+        if (maxBin <= minBin + 4) return null;
+
+        const allSq = [];
+        let maxSq = 0, pkIdx = -1;
+        for (let i = minBin; i <= maxBin; i++) {
+            const sq = mags[i] * mags[i];
+            allSq.push(sq);
+            if (sq > maxSq) { maxSq = sq; pkIdx = i; }
         }
-        let rms = Math.sqrt(sum / buffer.length);
+        if (pkIdx < 0 || Math.sqrt(maxSq) < 0.012) return null;
+        allSq.sort((a, b) => a - b);
+        const medSq = allSq[Math.floor(allSq.length * 0.5)] || 1e-15;
+        if ((maxSq / medSq) < 18) return null;
+        return pkIdx * binFreq;
+    }
+
+    function readChannelRecentAudio(channel, maxChunk = 2048) {
+        const cfg = channelConfig[channel];
+        if (!cfg || !cfg.active || !cfg.data || cfg.index < 1024) return null;
+        const chunkSize = (cfg.index >= maxChunk) ? maxChunk : 1024;
+        const recent = new Float32Array(chunkSize);
+        const len = cfg.data.length, idx = cfg.index;
+        for (let i = 0; i < chunkSize; i++) {
+            recent[i] = cfg.data[((idx - chunkSize + i) % len + len) % len];
+        }
+        return recent;
+    }
+
+    function resolveDbLockFreqForChannel(channel, recentOwn, fallbackOtherChannel = true) {
+        const fs = sampleRate || 48000;
+        const ownTone = detectDbSourceToneHz(recentOwn, fs);
+        if (ownTone) return ownTone;
+        if (!fallbackOtherChannel) return null;
+        const otherCh = (channel === 'B') ? 'A' : 'B';
+        const recentOther = readChannelRecentAudio(otherCh, recentOwn ? recentOwn.length : 2048);
+        return recentOther ? detectDbSourceToneHz(recentOther, fs) : null;
+    }
+
+    function computeDbHistoryMean(historyArr) {
+        if (!Array.isArray(historyArr) || historyArr.length === 0) return 0;
+        const settled = historyArr.filter(item => typeof item === 'object' && item !== null && (item.elapsedMs === undefined || item.elapsedMs >= 150));
+        const source = settled.length >= 8 ? settled : historyArr;
+        let sum = 0, count = 0;
+        for (let i = 0; i < source.length; i++) {
+            const v = (typeof source[i] === 'number') ? source[i] : source[i]?.db;
+            if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+                sum += v;
+                count++;
+            }
+        }
+        return count > 0 ? (sum / count) : 0;
+    }
+
+    function calculateRMSdB(buffer, channel = 'A', isRaw = false, lockFreqHz = null) {
+        if (!buffer || buffer.length === 0) return 30.0;
+        const ac = removeBufferDc(buffer);
+        let rms = 0;
+
+        if (lockFreqHz > 0 && ac.length >= 512 && sampleRate > 0) {
+            const mags = computeFFT(ac, true);
+            let p = 1; while (p < ac.length) p *= 2;
+            const binFreq = sampleRate / p;
+            const k0 = Math.round(lockFreqHz / binFreq);
+            let pk = 0;
+            let pkIdx = Math.max(2, Math.min(mags.length - 3, k0));
+            for (let i = Math.max(2, k0 - 1); i <= Math.min(mags.length - 3, k0 + 1); i++) {
+                if (mags[i] > pk) { pk = mags[i]; pkIdx = i; }
+            }
+            let sigSq = 0, sigBins = 0;
+            for (let i = pkIdx - 2; i <= pkIdx + 2; i++) {
+                sigSq += mags[i] * mags[i];
+                sigBins++;
+            }
+            const sideSq = [];
+            for (let i = Math.max(2, pkIdx - 9); i <= Math.min(mags.length - 2, pkIdx + 9); i++) {
+                if (Math.abs(i - pkIdx) >= 4) sideSq.push(mags[i] * mags[i]);
+            }
+            sideSq.sort((a, b) => a - b);
+            const medNoise = sideSq.length ? sideSq[Math.floor(sideSq.length / 2)] : 0;
+            const cleanSq = Math.max(1e-10, sigSq - 1.44 * sigBins * medNoise);
+            rms = Math.sqrt(cleanSq / 3.0);
+        } else {
+            let sum = 0;
+            for (let i = 0; i < ac.length; i++) sum += ac[i] * ac[i];
+            rms = Math.sqrt(sum / ac.length);
+        }
+
         if (rms < 0.0001) rms = 0.0001;
         let rawDb = 20 * Math.log10(rms / 0.00002);
         rawDb = Math.max(30.0, Math.min(120.0, rawDb));
@@ -1304,8 +1403,7 @@ async function checkAppVersion() {
         const syncBtnIds = [
             'btnSyncFftReport',
             'btnSyncTwoSourceReport',
-            'btnSyncKinematicsReport',
-            'btnSyncDbReport'
+            'btnSyncKinematicsReport'
         ];
         syncBtnIds.forEach(id => {
             const el = document.getElementById(id);
@@ -1313,6 +1411,10 @@ async function checkAppVersion() {
                 el.style.setProperty('display', isContinuous ? 'none' : 'inline-flex', 'important');
             }
         });
+        const dbSyncBtn = document.getElementById('btnSyncDbReport');
+        if (dbSyncBtn) {
+            dbSyncBtn.style.setProperty('display', 'inline-flex', 'important');
+        }
     }
 
     displayModeSelect.addEventListener('change', () => {
@@ -3228,7 +3330,6 @@ async function checkAppVersion() {
         ctx.fillStyle = '#f8fafc';
         ctx.fillRect(0, 0, width, height);
 
-        let chunkSize = 1024;
         let mode = getActiveChannelMode();
         let now = performance.now();
 
@@ -3238,21 +3339,22 @@ async function checkAppVersion() {
                 lastDbSampleTime = now;
                 let elapsedMs = Math.round(now - dbStartTime);
 
-                if (channelConfig.A.active && channelConfig.A.data) {
-                    let recentA = new Float32Array(chunkSize);
-                    let lenA = channelConfig.A.data.length, idxA = channelConfig.A.index;
-                    for (let i = 0; i < chunkSize; i++) recentA[i] = channelConfig.A.data[((idxA - chunkSize + i) % lenA + lenA) % lenA];
-                    let currentDbA = calculateRMSdB(recentA);
-                    let rawDbA = calculateRMSdB(recentA, 'A', true); dbHistoryA.push({ time: now, elapsedMs: elapsedMs, db: currentDbA, rawDb: rawDbA });
+                const recentA = readChannelRecentAudio('A', 2048);
+                const recentB = (mode === '2') ? readChannelRecentAudio('B', 2048) : null;
+                const toneA = recentA ? detectDbSourceToneHz(recentA, sampleRate) : null;
+                const toneB = recentB ? (detectDbSourceToneHz(recentB, sampleRate) || toneA) : null;
+
+                if (recentA) {
+                    let currentDbA = calculateRMSdB(recentA, 'A', false, toneA);
+                    let rawDbA = calculateRMSdB(recentA, 'A', true, toneA);
+                    dbHistoryA.push({ time: now, elapsedMs: elapsedMs, db: currentDbA, rawDb: rawDbA });
                     if (dbHistoryA.length > 120) dbHistoryA.shift();
                 }
 
-                if (mode === '2' && channelConfig.B.active && channelConfig.B.data) {
-                    let recentB = new Float32Array(chunkSize);
-                    let lenB = channelConfig.B.data.length, idxB = channelConfig.B.index;
-                    for (let i = 0; i < chunkSize; i++) recentB[i] = channelConfig.B.data[((idxB - chunkSize + i) % lenB + lenB) % lenB];
-                    let currentDbB = calculateRMSdB(recentB, 'B', false);
-                    let rawDbB = calculateRMSdB(recentB, 'B', true); dbHistoryB.push({ time: now, elapsedMs: elapsedMs, db: currentDbB, rawDb: rawDbB });
+                if (recentB) {
+                    let currentDbB = calculateRMSdB(recentB, 'B', false, toneB);
+                    let rawDbB = calculateRMSdB(recentB, 'B', true, toneB);
+                    dbHistoryB.push({ time: now, elapsedMs: elapsedMs, db: currentDbB, rawDb: rawDbB });
                     if (dbHistoryB.length > 120) dbHistoryB.shift();
                 }
             }
@@ -3515,7 +3617,7 @@ async function checkAppVersion() {
 
 
 
-    // Trạng thái mốc chuẩn nguồn âm (r0, L0) xác định tại chỗ
+    // Trạng thái mốc chuẩn nguồn âm (r0, L0) xác định tại chỗ (hỗ trợ cả Kênh A & Kênh B)
     const sourceRefState = {
         r0: (function() {
             const v = parseFloat(localStorage.getItem('fox_source_ref_r0') || '');
@@ -3523,6 +3625,14 @@ async function checkAppVersion() {
         })(),
         L0: (function() {
             const v = parseFloat(localStorage.getItem('fox_source_ref_L0') || '');
+            return (Number.isFinite(v) && v > 0) ? v : null;
+        })(),
+        r0B: (function() {
+            const v = parseFloat(localStorage.getItem('fox_source_ref_r0_b') || '');
+            return (Number.isFinite(v) && v > 0) ? v : null;
+        })(),
+        L0B: (function() {
+            const v = parseFloat(localStorage.getItem('fox_source_ref_L0_b') || '');
             return (Number.isFinite(v) && v > 0) ? v : null;
         })(),
         isSampling: false,
@@ -3535,6 +3645,18 @@ async function checkAppVersion() {
                Number.isFinite(sourceRefState.L0) && sourceRefState.L0 > 0;
     }
 
+    function getEffectiveSourceRefB() {
+        const r0BVal = (Number.isFinite(sourceRefState.r0B) && sourceRefState.r0B > 0) ? sourceRefState.r0B : sourceRefState.r0;
+        const L0BVal = (Number.isFinite(sourceRefState.L0B) && sourceRefState.L0B > 0) ? sourceRefState.L0B : null;
+        if (Number.isFinite(r0BVal) && r0BVal > 0 && L0BVal !== null) {
+            return { r0: r0BVal, L0: L0BVal, isSeparate: true };
+        }
+        if (isSourceRefReady()) {
+            return { r0: sourceRefState.r0, L0: sourceRefState.L0, isSeparate: false };
+        }
+        return null;
+    }
+
     function stopSourceRefSampling() {
         if (sourceRefState.sampleInterval) {
             clearInterval(sourceRefState.sampleInterval);
@@ -3545,18 +3667,47 @@ async function checkAppVersion() {
             sourceRefState.sampleTimeout = null;
         }
         sourceRefState.isSampling = false;
+        const isDual = (typeof getActiveChannelMode === 'function' && getActiveChannelMode() === '2');
         const btn = document.getElementById('btnMeasureSourceL0');
+        const btnA = document.getElementById('btnMeasureSourceL0A');
+        const btnB = document.getElementById('btnMeasureSourceL0B');
         if (btn) {
             btn.disabled = false;
-            btn.textContent = 'Đo lấy mốc L₀ (1.5s)';
+            btn.textContent = isDual ? 'Đo cả A & B (1.5s)' : 'Đo lấy mốc L₀ (1.5s)';
+        }
+        if (btnA) {
+            btnA.disabled = false;
+            btnA.textContent = 'Đo A (1.5s)';
+        }
+        if (btnB) {
+            btnB.disabled = false;
+            btnB.textContent = 'Đo B (1.5s)';
         }
     }
 
     function updateSourceRefUI() {
+        const isDual = (typeof getActiveChannelMode === 'function' && getActiveChannelMode() === '2');
         const r0El = document.getElementById('sourceRefR0Input');
         const l0El = document.getElementById('sourceRefL0Input');
+        const r0BEl = document.getElementById('sourceRefR0BInput');
+        const l0BEl = document.getElementById('sourceRefL0BInput');
+        const r0Lbl = document.getElementById('sourceRefR0Label');
+        const l0Lbl = document.getElementById('sourceRefL0Label');
+        const bGroup = document.getElementById('sourceRefBGroup');
+        const btn = document.getElementById('btnMeasureSourceL0');
+        const btnA = document.getElementById('btnMeasureSourceL0A');
+        const btnB = document.getElementById('btnMeasureSourceL0B');
         const badge = document.getElementById('sourceRefBadge');
         const msgEl = document.getElementById('sourceRefStatusMsg');
+
+        if (r0Lbl) r0Lbl.textContent = isDual ? 'r₀,A (m):' : 'r₀ (m):';
+        if (l0Lbl) l0Lbl.textContent = isDual ? 'L₀,A (dB):' : 'L₀ (dB):';
+        if (bGroup) bGroup.style.display = isDual ? 'flex' : 'none';
+        if (btnA) btnA.style.display = isDual ? 'inline-block' : 'none';
+        if (btnB) btnB.style.display = isDual ? 'inline-block' : 'none';
+        if (btn && !sourceRefState.isSampling) {
+            btn.textContent = isDual ? 'Đo cả A & B (1.5s)' : 'Đo lấy mốc L₀ (1.5s)';
+        }
 
         if (r0El && document.activeElement !== r0El) {
             r0El.value = (sourceRefState.r0 !== null) ? sourceRefState.r0 : '';
@@ -3564,10 +3715,21 @@ async function checkAppVersion() {
         if (l0El && document.activeElement !== l0El) {
             l0El.value = (sourceRefState.L0 !== null) ? sourceRefState.L0.toFixed(1) : '';
         }
+        if (r0BEl && document.activeElement !== r0BEl) {
+            r0BEl.value = (sourceRefState.r0B !== null) ? sourceRefState.r0B : '';
+        }
+        if (l0BEl && document.activeElement !== l0BEl) {
+            l0BEl.value = (sourceRefState.L0B !== null) ? sourceRefState.L0B.toFixed(1) : '';
+        }
 
+        const refB = getEffectiveSourceRefB();
         if (badge) {
             if (isSourceRefReady()) {
-                badge.textContent = ` Đã chốt: r₀ = ${sourceRefState.r0} m | L₀ = ${sourceRefState.L0.toFixed(1)} dB`;
+                if (isDual && refB && refB.isSeparate) {
+                    badge.textContent = ` Đã chốt A (${sourceRefState.r0}m; ${sourceRefState.L0.toFixed(1)}dB) & B (${refB.r0}m; ${refB.L0.toFixed(1)}dB)`;
+                } else {
+                    badge.textContent = ` Đã chốt: r₀ = ${sourceRefState.r0} m | L₀ = ${sourceRefState.L0.toFixed(1)} dB`;
+                }
                 badge.style.background = '#dcfce7';
                 badge.style.color = '#15803d';
                 badge.style.borderColor = '#86efac';
@@ -3581,7 +3743,13 @@ async function checkAppVersion() {
 
         if (msgEl && !sourceRefState.isSampling) {
             if (isSourceRefReady()) {
-                msgEl.innerHTML = ` Sẵn sàng tính khoảng cách nguồn âm theo mốc chuẩn <b>r₀ = ${sourceRefState.r0} m</b>, <b>L₀ = ${sourceRefState.L0.toFixed(1)} dB</b>.`;
+                if (isDual && refB && refB.isSeparate) {
+                    msgEl.innerHTML = ` Sẵn sàng tính khoảng cách 2 nguồn theo mốc riêng: <b>A (${sourceRefState.r0} m, ${sourceRefState.L0.toFixed(1)} dB)</b> &amp; <b>B (${refB.r0} m, ${refB.L0.toFixed(1)} dB)</b>.`;
+                } else if (isDual) {
+                    msgEl.innerHTML = ` Sẵn sàng theo mốc A (<b>${sourceRefState.r0} m, ${sourceRefState.L0.toFixed(1)} dB</b>). Nên bấm <b>"Đo B (1.5s)"</b> hoặc <b>"Đo cả A &amp; B"</b> để chuẩn riêng cho nguồn/mic B.`;
+                } else {
+                    msgEl.innerHTML = ` Sẵn sàng tính khoảng cách nguồn âm theo mốc chuẩn <b>r₀ = ${sourceRefState.r0} m</b>, <b>L₀ = ${sourceRefState.L0.toFixed(1)} dB</b>.`;
+                }
                 msgEl.style.color = '#15803d';
             } else {
                 msgEl.innerHTML = 'Bắt buộc xác định <b>r₀, L₀</b> trước khi tính khoảng cách nguồn âm (<i>r = r₀ · 10<sup>(L₀ − L)/20</sup></i>).';
@@ -3593,6 +3761,8 @@ async function checkAppVersion() {
     function syncSourceRefFromInputs() {
         const r0El = document.getElementById('sourceRefR0Input');
         const l0El = document.getElementById('sourceRefL0Input');
+        const r0BEl = document.getElementById('sourceRefR0BInput');
+        const l0BEl = document.getElementById('sourceRefL0BInput');
         if (!r0El || !l0El) return;
 
         const r0Val = parseFloat(r0El.value);
@@ -3614,19 +3784,35 @@ async function checkAppVersion() {
             localStorage.removeItem('fox_source_ref_L0');
         }
 
+        if (r0BEl) {
+            const r0BVal = parseFloat(r0BEl.value);
+            if (Number.isFinite(r0BVal) && r0BVal > 0) {
+                sourceRefState.r0B = r0BVal;
+                localStorage.setItem('fox_source_ref_r0_b', r0BVal.toString());
+            } else {
+                sourceRefState.r0B = null;
+                localStorage.removeItem('fox_source_ref_r0_b');
+            }
+        }
+        if (l0BEl) {
+            const l0BVal = parseFloat(l0BEl.value);
+            if (Number.isFinite(l0BVal) && l0BVal > 0) {
+                sourceRefState.L0B = l0BVal;
+                localStorage.setItem('fox_source_ref_L0_b', l0BVal.toString());
+            } else {
+                sourceRefState.L0B = null;
+                localStorage.removeItem('fox_source_ref_L0_b');
+            }
+        }
+
         updateSourceRefUI();
     }
 
     function getCurrentCalibratedDbForRef(channel = 'A') {
-        const cfg = channelConfig[channel];
-        if (cfg && cfg.active && cfg.data && cfg.index > 1024) {
-            const chunkSize = 1024;
-            const recent = new Float32Array(chunkSize);
-            const len = cfg.data.length, idx = cfg.index;
-            for (let i = 0; i < chunkSize; i++) {
-                recent[i] = cfg.data[((idx - chunkSize + i) % len + len) % len];
-            }
-            return calculateRMSdB(recent, channel, false);
+        const recent = readChannelRecentAudio(channel, 2048);
+        if (recent) {
+            const lockTone = resolveDbLockFreqForChannel(channel, recent, true);
+            return calculateRMSdB(recent, channel, false, lockTone);
         }
         const history = (channel === 'B') ? dbHistoryB : dbHistoryA;
         if (history && history.length > 0) {
@@ -3635,21 +3821,43 @@ async function checkAppVersion() {
         return null;
     }
 
-    async function measureSourceRefL0() {
+    async function measureSourceRefL0(target = 'both') {
+        const isDual = (typeof getActiveChannelMode === 'function' && getActiveChannelMode() === '2');
+        const modeTarget = (!isDual && target === 'both') ? 'A' : target;
+        const needA = (modeTarget === 'A' || modeTarget === 'both');
+        const needB = (modeTarget === 'B' || modeTarget === 'both') && isDual;
+
         const r0El = document.getElementById('sourceRefR0Input');
         const l0El = document.getElementById('sourceRefL0Input');
+        const r0BEl = document.getElementById('sourceRefR0BInput');
+        const l0BEl = document.getElementById('sourceRefL0BInput');
         const btn = document.getElementById('btnMeasureSourceL0');
+        const btnA = document.getElementById('btnMeasureSourceL0A');
+        const btnB = document.getElementById('btnMeasureSourceL0B');
         const msgEl = document.getElementById('sourceRefStatusMsg');
 
-        const r0Val = parseFloat(r0El ? r0El.value : '');
-        if (!Number.isFinite(r0Val) || r0Val <= 0) {
+        const r0AVal = parseFloat(r0El ? r0El.value : '');
+        const r0BRaw = parseFloat(r0BEl ? r0BEl.value : '');
+        const r0BVal = (Number.isFinite(r0BRaw) && r0BRaw > 0) ? r0BRaw : r0AVal;
+
+        if (needA && (!Number.isFinite(r0AVal) || r0AVal <= 0)) {
             alert('Vui lòng nhập khoảng cách mốc r₀ > 0 (mét) trước khi đo lấy mốc L₀!');
             if (r0El) r0El.focus();
             return;
         }
+        if (needB && (!Number.isFinite(r0BVal) || r0BVal <= 0)) {
+            alert('Vui lòng nhập khoảng cách mốc r₀,B (hoặc r₀,A) > 0 (mét) trước khi đo lấy mốc L₀,B!');
+            if (r0BEl) r0BEl.focus();
+            else if (r0El) r0El.focus();
+            return;
+        }
 
-        if (!channelConfig.A.active) {
-            alert('Kênh A đang khóa! Vui lòng bật Micro Kênh A trên thanh công cụ trước khi đo lấy mốc L₀.');
+        if (needA && !channelConfig.A.active) {
+            alert('Kênh A đang khóa! Vui lòng bật Micro Kênh A trên thanh công cụ trước khi đo lấy mốc.');
+            return;
+        }
+        if (needB && !channelConfig.B.active) {
+            alert('Kênh B đang khóa! Vui lòng bật Micro Kênh B trên thanh công cụ trước khi đo lấy mốc.');
             return;
         }
 
@@ -3665,20 +3873,29 @@ async function checkAppVersion() {
         }
 
         sourceRefState.isSampling = true;
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = '⏳ Đang lấy mẫu 1.5s...';
-        }
+        if (btn) btn.disabled = true;
+        if (btnA) btnA.disabled = true;
+        if (btnB) btnB.disabled = true;
+        const activeBtn = (modeTarget === 'A' && btnA && isDual) ? btnA : ((modeTarget === 'B' && btnB) ? btnB : btn);
+        if (activeBtn) activeBtn.textContent = '⏳ Đang lấy mẫu 1.5s...';
         if (msgEl) {
-            msgEl.innerHTML = ` Đang thu mẫu âm thanh tại vị trí mốc <b>r₀ = ${r0Val} m</b> trong 1,5 giây...`;
+            const labelDesc = (needA && needB)
+                ? `Kênh A (r₀,A = ${r0AVal} m) & Kênh B (r₀,B = ${r0BVal} m)`
+                : (needB ? `Kênh B (r₀,B = ${r0BVal} m)` : `Kênh A (r₀ = ${r0AVal} m)`);
+            msgEl.innerHTML = ` Đang thu mẫu âm thanh tại vị trí mốc <b>${labelDesc}</b> trong 1,5 giây...`;
             msgEl.style.color = '#0284c7';
         }
 
-        const samples = [];
+        const samplesA = [];
+        const samplesB = [];
         sourceRefState.sampleInterval = setInterval(() => {
-            const dbVal = getCurrentCalibratedDbForRef('A');
-            if (typeof dbVal === 'number' && Number.isFinite(dbVal) && dbVal > 0) {
-                samples.push(dbVal);
+            if (needA) {
+                const dbA = getCurrentCalibratedDbForRef('A');
+                if (typeof dbA === 'number' && Number.isFinite(dbA) && dbA > 0) samplesA.push(dbA);
+            }
+            if (needB) {
+                const dbB = getCurrentCalibratedDbForRef('B');
+                if (typeof dbB === 'number' && Number.isFinite(dbB) && dbB > 0) samplesB.push(dbB);
             }
         }, 100);
 
@@ -3688,19 +3905,32 @@ async function checkAppVersion() {
                 isPaused = true;
             }
 
-            if (samples.length > 0) {
-                const avgL0 = samples.reduce((sum, v) => sum + v, 0) / samples.length;
-                sourceRefState.r0 = r0Val;
-                sourceRefState.L0 = parseFloat(avgL0.toFixed(1));
+            let updatedAny = false;
+            if (needA && samplesA.length > 0) {
+                const avgL0A = samplesA.reduce((sum, v) => sum + v, 0) / samplesA.length;
+                sourceRefState.r0 = r0AVal;
+                sourceRefState.L0 = parseFloat(avgL0A.toFixed(1));
                 localStorage.setItem('fox_source_ref_r0', sourceRefState.r0.toString());
                 localStorage.setItem('fox_source_ref_L0', sourceRefState.L0.toString());
                 if (l0El) l0El.value = sourceRefState.L0.toFixed(1);
+                updatedAny = true;
+            }
+            if (needB && samplesB.length > 0) {
+                const avgL0B = samplesB.reduce((sum, v) => sum + v, 0) / samplesB.length;
+                sourceRefState.r0B = r0BVal;
+                sourceRefState.L0B = parseFloat(avgL0B.toFixed(1));
+                localStorage.setItem('fox_source_ref_r0_b', sourceRefState.r0B.toString());
+                localStorage.setItem('fox_source_ref_L0_b', sourceRefState.L0B.toFixed(1));
+                if (r0BEl) r0BEl.value = sourceRefState.r0B;
+                if (l0BEl) l0BEl.value = sourceRefState.L0B.toFixed(1);
+                updatedAny = true;
+            }
+
+            if (updatedAny) {
                 updateSourceRefUI();
-            } else {
-                if (msgEl) {
-                    msgEl.innerHTML = 'Không thu được tín hiệu âm thanh hợp lệ! Hãy kiểm tra Micro Kênh A và thử lại.';
-                    msgEl.style.color = '#dc2626';
-                }
+            } else if (msgEl) {
+                msgEl.innerHTML = 'Không thu được tín hiệu âm thanh hợp lệ! Hãy kiểm tra Micro và thử lại.';
+                msgEl.style.color = '#dc2626';
             }
         }, 1500);
     }
@@ -3709,12 +3939,20 @@ async function checkAppVersion() {
         stopSourceRefSampling();
         sourceRefState.r0 = null;
         sourceRefState.L0 = null;
+        sourceRefState.r0B = null;
+        sourceRefState.L0B = null;
         localStorage.removeItem('fox_source_ref_r0');
         localStorage.removeItem('fox_source_ref_L0');
+        localStorage.removeItem('fox_source_ref_r0_b');
+        localStorage.removeItem('fox_source_ref_L0_b');
         const r0El = document.getElementById('sourceRefR0Input');
         const l0El = document.getElementById('sourceRefL0Input');
+        const r0BEl = document.getElementById('sourceRefR0BInput');
+        const l0BEl = document.getElementById('sourceRefL0BInput');
         if (r0El) r0El.value = '';
         if (l0El) l0El.value = '';
+        if (r0BEl) r0BEl.value = '';
+        if (l0BEl) l0BEl.value = '';
         updateSourceRefUI();
         if (!silent && document.getElementById('mcdModalOverlay').style.display === 'flex' &&
             document.getElementById('distanceResultBox').style.display === 'block') {
@@ -3952,15 +4190,10 @@ async function checkAppVersion() {
         if (history.length > 0) {
             return history[history.length - 1].rawDb;
         }
-        const cfg = channelConfig[channel];
-        if (cfg && cfg.active && cfg.data && cfg.index > 1024) {
-            const chunkSize = 1024;
-            const recent = new Float32Array(chunkSize);
-            const len = cfg.data.length, idx = cfg.index;
-            for (let i = 0; i < chunkSize; i++) {
-                recent[i] = cfg.data[((idx - chunkSize + i) % len + len) % len];
-            }
-            return calculateRMSdB(recent, channel, true);
+        const recent = readChannelRecentAudio(channel, 2048);
+        if (recent) {
+            const lockTone = resolveDbLockFreqForChannel(channel, recent, true);
+            return calculateRMSdB(recent, channel, true, lockTone);
         }
         return null;
     }
@@ -4045,23 +4278,24 @@ async function checkAppVersion() {
 
         function buildDbHistory(historyArr, channelCfg, channelName) {
             if (historyArr.length === 0 && channelCfg && channelCfg.data && channelCfg.active && channelCfg.index > 1024) {
-                let chunkSize = 1024;
+                let chunkSize = (channelCfg.index >= 2048) ? 2048 : 1024;
                 let maxSamples = Math.min(channelCfg.index, sampleRate * 1);
                 let chunks = Math.floor(maxSamples / chunkSize);
                 if (chunks > 120) chunks = 120;
-                
+
                 let len = channelCfg.data.length;
                 let cIdx = channelCfg.index;
                 let now = performance.now();
-                
+
                 for (let c = chunks - 1; c >= 0; c--) {
                     let chunkStart = cIdx - (c + 1) * chunkSize;
                     let chunk = new Float32Array(chunkSize);
                     for (let i = 0; i < chunkSize; i++) {
                         chunk[i] = channelCfg.data[((chunkStart + i) % len + len) % len];
                     }
-                    let calDb = calculateRMSdB(chunk, channelName, false);
-                    let rDb = calculateRMSdB(chunk, channelName, true);
+                    const lockTone = resolveDbLockFreqForChannel(channelName, chunk, true);
+                    let calDb = calculateRMSdB(chunk, channelName, false, lockTone);
+                    let rDb = calculateRMSdB(chunk, channelName, true, lockTone);
                     historyArr.push({ time: now - c * 50, elapsedMs: (chunks - 1 - c) * 50, db: calDb, rawDb: rDb });
                 }
             }
@@ -4078,8 +4312,8 @@ async function checkAppVersion() {
             let calDbA = dbHistoryA.map(h => h.db);
             let calDbB = dbHistoryB.map(h => h.db);
 
-            let calAvgA = calDbA.length > 0 ? (calDbA.reduce((a, b) => a + b, 0) / calDbA.length) : 0;
-            let calAvgB = calDbB.length > 0 ? (calDbB.reduce((a, b) => a + b, 0) / calDbB.length) : 0;
+            let calAvgA = computeDbHistoryMean(dbHistoryA);
+            let calAvgB = computeDbHistoryMean(dbHistoryB);
             let calMaxA = calDbA.length > 0 ? Math.max(...calDbA) : 0;
             let calMaxB = calDbB.length > 0 ? Math.max(...calDbB) : 0;
 
@@ -4128,7 +4362,7 @@ async function checkAppVersion() {
             let calDbValues = dbHistoryA.map(h => h.db);
             let calMaxDb = calDbValues.length > 0 ? Math.max(...calDbValues) : 0;
             let calMinDb = calDbValues.length > 0 ? Math.min(...calDbValues) : 0;
-            let calAvgDb = calDbValues.length > 0 ? (calDbValues.reduce((a, b) => a + b, 0) / calDbValues.length) : 0;
+            let calAvgDb = computeDbHistoryMean(dbHistoryA);
 
             let htmlContent = `
                 <div style="padding: 14px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;">
@@ -4211,20 +4445,28 @@ async function checkAppVersion() {
                 return;
             }
 
-            let avgDbA = dbHistoryA.reduce((sum, item) => sum + item.db, 0) / dbHistoryA.length;
-            let avgDbB = dbHistoryB.reduce((sum, item) => sum + item.db, 0) / dbHistoryB.length;
-            
+            let avgDbA = computeDbHistoryMean(dbHistoryA);
+            let avgDbB = computeDbHistoryMean(dbHistoryB);
+            const refB = getEffectiveSourceRefB() || { r0, L0, isSeparate: false };
+            const r0B = refB.r0;
+            const L0B = refB.L0;
+
             let rA = r0 * Math.pow(10, (L0 - avgDbA) / 20);
-            let rB = r0 * Math.pow(10, (L0 - avgDbB) / 20);
+            let rB = r0B * Math.pow(10, (L0B - avgDbB) / 20);
             let deltaR = Math.abs(rA - rB);
-            let ratio = Math.pow(10, (avgDbA - avgDbB) / 20);
+            let ratio = rA > 0 ? (rB / rA) : 0;
+            const refDiffers = refB.isSeparate && (Math.abs(r0B - r0) > 1e-6 || Math.abs(L0B - L0) > 1e-6);
+            const refBtnLabel = refB.isSeparate
+                ? `Đổi mốc (A: ${r0}m/${L0.toFixed(1)}dB | B: ${r0B}m/${L0B.toFixed(1)}dB)`
+                : `Đổi mốc (r₀=${r0}m; L₀=${L0.toFixed(1)}dB)`;
+            const ratioSubExpr = refDiffers ? `$r_B / r_A$` : `$10^{\\frac{L_A - L_B}{20}}$`;
 
             box.innerHTML = `
                 <div class="dist-header-bar">
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <span style="font-size:16px;"></span>
                         <span style="font-weight:700; color:#0f172a; font-size:14px; text-transform:uppercase;">KẾT QUẢ TÍNH KHOẢNG CÁCH NGUỒN ÂM</span>
-                        <button type="button"class="btn-slate"onclick="openCalibModal(true)"style="padding:2px 8px; font-size:11px;"> Đổi mốc (r₀=${r0}m; L₀=${L0.toFixed(1)}dB)</button>
+                        <button type="button"class="btn-slate"onclick="openCalibModal(true)"style="padding:2px 8px; font-size:11px;"> ${refBtnLabel}</button>
                     </div>
                     <div class="dist-formula-badge">
                         <span>Công thức:</span>
@@ -4236,13 +4478,13 @@ async function checkAppVersion() {
                     <div class="dist-card dist-card-border-a">
                         <div class="dist-card-title">KHOẢNG CÁCH KÊNH A:</div>
                         <div class="dist-card-value"style="color:#ef4444;">${rA.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">$L_{A,tb} = ${avgDbA.toFixed(1)}\\text{ dB}$ (Mốc $r_0=${r0}\\text{ m}, L_0=${L0.toFixed(1)}\\text{ dB}$)</div>
+                        <div class="dist-card-sub">$L_{A,tb} = ${avgDbA.toFixed(1)}\\text{ dB}$ (Mốc $r_{0,A}=${r0}\\text{ m}, L_{0,A}=${L0.toFixed(1)}\\text{ dB}$)</div>
                     </div>
 
                     <div class="dist-card dist-card-border-b">
                         <div class="dist-card-title">KHOẢNG CÁCH KÊNH B:</div>
                         <div class="dist-card-value"style="color:#3b82f6;">${rB.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">$L_{B,tb} = ${avgDbB.toFixed(1)}\\text{ dB}$ (Mốc $r_0=${r0}\\text{ m}, L_0=${L0.toFixed(1)}\\text{ dB}$)</div>
+                        <div class="dist-card-sub">$L_{B,tb} = ${avgDbB.toFixed(1)}\\text{ dB}$ (Mốc $r_{0,B}=${r0B}\\text{ m}, L_{0,B}=${L0B.toFixed(1)}\\text{ dB}$)</div>
                     </div>
 
                     <div class="dist-card dist-card-border-diff">
@@ -4254,7 +4496,7 @@ async function checkAppVersion() {
                     <div class="dist-card dist-card-border-ratio">
                         <div class="dist-card-title">TỶ SỐ KHOẢNG CÁCH HAI KÊNH</div>
                         <div class="dist-card-value"style="color:#8b5cf6;">${ratio.toFixed(3)} <span style="font-size:14px; font-weight:bold;">lần</span></div>
-                        <div class="dist-card-sub">$10^{\\frac{L_A - L_B}{20}}$</div>
+                        <div class="dist-card-sub">${ratioSubExpr}</div>
                     </div>
                 </div>
                 <div style="margin-top:8px; font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
@@ -4266,7 +4508,7 @@ async function checkAppVersion() {
                 box.innerHTML = `<div style="color:#dc2626; font-weight:bold; padding:8px;"> Chưa có dữ liệu đo cường độ âm! Vui lòng thực hiện đo trước.</div>`;
                 return;
             }
-            let avgDb = dbHistoryA.reduce((sum, item) => sum + item.db, 0) / dbHistoryA.length;
+            let avgDb = computeDbHistoryMean(dbHistoryA);
             let dist = r0 * Math.pow(10, (L0 - avgDb) / 20);
 
             box.innerHTML = `
@@ -5408,7 +5650,12 @@ async function checkAppVersion() {
         const mathStore = [];
         s = s.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g, (m) => {
             const idx = mathStore.length;
-            mathStore.push(m);
+            // Chuẩn hóa khoảng trắng trong block $$...$$ và escape < > để HTML innerHTML không nuốt bất đẳng thức
+            const safeMath = m
+                .replace(/\r?\n+/g, ' ')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+            mathStore.push(safeMath);
             return `@@FOXMATH${idx}@@`;
         });
 
@@ -5503,11 +5750,16 @@ async function checkAppVersion() {
             return ' $' + raw + '$ ' + punct;
         });
 
+        protectedStr = protectedStr.replace(/\n/g, '<br>');
         for (let i = 0; i < mathBlocks.length; i++) {
-            protectedStr = protectedStr.replace(`___MATH_BLOCK_${i}___`, mathBlocks[i]);
+            const safeBlock = mathBlocks[i]
+                .replace(/\r?\n+/g, ' ')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+            protectedStr = protectedStr.replace(`___MATH_BLOCK_${i}___`, () => safeBlock);
         }
 
-        return protectedStr.replace(/\n/g, '<br>');
+        return protectedStr;
     }
 
     let greetingPreloaded = false;
@@ -5943,11 +6195,15 @@ async function checkAppVersion() {
 
         chatRows.forEach(row => {
             const isUser = row.classList.contains('fox-msg-user');
+            const copyBtn = row.querySelector('.fox-copy-btn');
             const bubble = row.querySelector('.fox-msg-bubble');
-            if (bubble) {
+            let text = (copyBtn && copyBtn.dataset.copyText) ? copyBtn.dataset.copyText.trim() : '';
+            if (!text && bubble) {
                 let clone = bubble.cloneNode(true);
                 clone.querySelectorAll('button, img, mjx-assistive-mml').forEach(el => el.remove());
-                let text = clone.innerText.replace(/\s+\n/g, '\n').trim();
+                text = clone.innerText.replace(/\s+\n/g, '\n').trim();
+            }
+            if (text) {
                 reportText += (isUser ? "[Học sinh/Thầy giáo]: " : "[Fox-lab AI]: ") + text + "\n\n";
             }
         });
@@ -6085,16 +6341,49 @@ async function checkAppVersion() {
         const CONFIG = {
             voice: 'vi-VN-Neural2-A', // Giọng nữ tự nhiên
             speakingRate: 1.0,
-            maxChunkChars: 900
+            maxChunkChars: 260
         };
 
         let currentAudio = null;
+        let sharedAudioEl = null;
+        let ttsAudioCtx = null;
+        let currentSourceNode = null;
+        let currentObjectUrl = null;
         let currentBtn = null;
         let activeUtterance = null;
         let fallbackTimerId = null;
         let isStoppedByUser = false;
         const audioCache = new Map();
         const pendingFetches = new Map();
+        const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+        function unlockAudioPlaybackSync() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {
+                    if (!ttsAudioCtx) ttsAudioCtx = new AudioCtx();
+                    if (ttsAudioCtx.state === 'suspended') {
+                        ttsAudioCtx.resume().catch(() => {});
+                    }
+                }
+            } catch (e) {}
+            try {
+                if (!sharedAudioEl) sharedAudioEl = new Audio();
+                sharedAudioEl.muted = true;
+                sharedAudioEl.src = SILENT_WAV_URI;
+                const p = sharedAudioEl.play();
+                if (p && typeof p.then === 'function') {
+                    p.then(() => {
+                        try { sharedAudioEl.pause(); } catch (_) {}
+                        sharedAudioEl.muted = false;
+                    }).catch(() => {
+                        sharedAudioEl.muted = false;
+                    });
+                } else {
+                    sharedAudioEl.muted = false;
+                }
+            } catch (e) {}
+        }
 
         function prepareChunk(chunk) {
             const plainChunk = chuanHoaVanBanThuan(chunk)
@@ -6203,6 +6492,7 @@ async function checkAppVersion() {
                 { regex: /\\cos\b/g, replace: 'cốt ' },
                 { regex: /\\tan\b/g, replace: 'tang ' },
                 { regex: /\\cot\b/g, replace: 'cô-tang ' },
+                { regex: /\\lg\b/g, replace: 'lô-ga-rít ' },
                 { regex: /\\log\b/g, replace: 'lô-ga-rít ' },
                 { regex: /\\ln\b/g, replace: 'lô-ga-rít tự nhiên của ' },
 
@@ -6350,49 +6640,121 @@ async function checkAppVersion() {
             if (typeof TTS_GAS_URL === 'undefined' || !TTS_GAS_URL) {
                 throw new Error('Chưa cấu hình TTS_GAS_URL');
             }
-            const controller = new AbortController();
-            const timerId = setTimeout(() => controller.abort(), 25000);
-            try {
-                const response = await fetch(TTS_GAS_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({
-                        action: 'tts',
-                        ssml: ssmlString,
-                        plainText: plainChunk,
-                        voice: CONFIG.voice,
-                        rate: CONFIG.speakingRate
-                    }),
-                    signal: controller.signal
-                });
-                clearTimeout(timerId);
-                if (!response.ok) throw new Error('Không thể kết nối tới GAS Web App');
-                const result = await response.json();
-                if (result.status !== 'success' || !result.audioBase64) {
-                    throw new Error(result.message || 'GAS trả về lỗi TTS');
+            const maxRetries = 1;
+            let lastErr = null;
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                const controller = new AbortController();
+                const timerId = setTimeout(() => controller.abort(), 35000);
+                try {
+                    const response = await fetch(TTS_GAS_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({
+                            action: 'tts',
+                            ssml: ssmlString,
+                            plainText: plainChunk,
+                            voice: CONFIG.voice,
+                            rate: CONFIG.speakingRate
+                        }),
+                        signal: controller.signal
+                    });
+                    clearTimeout(timerId);
+                    if (!response.ok) throw new Error('Không thể kết nối tới GAS Web App (HTTP ' + response.status + ')');
+                    const result = await response.json();
+                    if (result.status !== 'success' || !result.audioBase64) {
+                        throw new Error(result.message || 'GAS trả về lỗi TTS');
+                    }
+                    const mimeType = result.mimeType || 'audio/wav';
+                    return { base64: result.audioBase64, mimeType };
+                } catch (err) {
+                    clearTimeout(timerId);
+                    lastErr = err;
+                    if (attempt < maxRetries) {
+                        await new Promise((r) => setTimeout(r, 350));
+                        continue;
+                    }
                 }
-                const mimeType = result.mimeType || 'audio/mp3';
-                return `data:${mimeType};base64,${result.audioBase64}`;
-            } catch (err) {
-                clearTimeout(timerId);
-                throw err;
             }
+            throw lastErr || new Error('Không tải được giọng đọc từ GAS');
         }
 
-        function playAudioPromise(audioSrc, btn) {
+        function base64ToUint8Array(base64Str) {
+            const bin = atob(base64Str);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+                bytes[i] = bin.charCodeAt(i);
+            }
+            return bytes;
+        }
+
+        async function playAudioPromise(audioData, btn) {
+            if (isStoppedByUser) return;
+            const audioObj = (typeof audioData === 'string')
+                ? { base64: (audioData.split(',')[1] || ''), mimeType: 'audio/wav', dataUri: audioData }
+                : audioData;
+
+            // Ưu tiên phát qua Web Audio API (AudioContext đã unlock đồng bộ lúc bấm Nghe) để tránh bị Chrome chặn Autoplay sau fetch
+            if (ttsAudioCtx && audioObj.base64) {
+                try {
+                    if (ttsAudioCtx.state === 'suspended') {
+                        await ttsAudioCtx.resume();
+                    }
+                    const bytes = base64ToUint8Array(audioObj.base64);
+                    const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                    const decoded = await ttsAudioCtx.decodeAudioData(arrayBuf);
+                    if (isStoppedByUser) return;
+                    await new Promise((resolve) => {
+                        const source = ttsAudioCtx.createBufferSource();
+                        source.buffer = decoded;
+                        if (CONFIG.speakingRate && CONFIG.speakingRate !== 1.0) {
+                            source.playbackRate.value = CONFIG.speakingRate;
+                        }
+                        source.connect(ttsAudioCtx.destination);
+                        currentSourceNode = source;
+                        updateBtnUI(btn, 'Dừng đọc', true);
+                        source.onended = () => {
+                            if (currentSourceNode === source) currentSourceNode = null;
+                            resolve();
+                        };
+                        source.start(0);
+                    });
+                    return;
+                } catch (webAudioErr) {
+                    console.warn('[KhoaHocTTS WebAudio fallback to HTMLAudio]:', webAudioErr && webAudioErr.message);
+                }
+            }
+
+            // Dự phòng HTMLAudio qua Blob URL (tránh giới hạn độ dài Data URI trên trình duyệt)
             return new Promise((resolve, reject) => {
                 if (isStoppedByUser) return resolve();
-                currentAudio = new Audio(audioSrc);
-                currentAudio.onplay = () => updateBtnUI(btn, 'Dừng đọc', true);
-                currentAudio.onended = () => {
+                let playUrl = audioObj.dataUri || '';
+                if (audioObj.base64 && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+                    try {
+                        const blob = new Blob([base64ToUint8Array(audioObj.base64)], { type: audioObj.mimeType || 'audio/wav' });
+                        if (currentObjectUrl) {
+                            try { URL.revokeObjectURL(currentObjectUrl); } catch (_) {}
+                        }
+                        currentObjectUrl = URL.createObjectURL(blob);
+                        playUrl = currentObjectUrl;
+                    } catch (_) {
+                        playUrl = `data:${audioObj.mimeType || 'audio/wav'};base64,${audioObj.base64}`;
+                    }
+                }
+                const audio = sharedAudioEl || new Audio();
+                sharedAudioEl = audio;
+                currentAudio = audio;
+                audio.muted = false;
+                audio.src = playUrl;
+                audio.onplay = () => updateBtnUI(btn, 'Dừng đọc', true);
+                audio.onended = () => {
                     currentAudio = null;
                     resolve();
                 };
-                currentAudio.onerror = (e) => {
+                audio.onerror = (e) => {
                     currentAudio = null;
                     reject(e);
                 };
-                currentAudio.play().catch(reject);
+                audio.play().catch(reject);
             });
         }
 
@@ -6409,7 +6771,7 @@ async function checkAppVersion() {
 
             const plainText = chuanHoaVanBanThuan(rawText)
                 .replace(/\n+/g, '. ')
-                .replace(/\s*=\s*/g, 'bằng ')
+                .replace(/\s*=\s*/g, ' bằng ')
                 .replace(/\s+/g, ' ')
                 .trim();
 
@@ -6483,7 +6845,7 @@ async function checkAppVersion() {
         async function toggleSpeak(rawText, buttonElement = null) {
             const isSameBtnSpeaking =
                 currentBtn === buttonElement &&
-                (currentAudio || activeUtterance || (typeof window.speechSynthesis !== 'undefined' && window.speechSynthesis.speaking));
+                (currentAudio || currentSourceNode || activeUtterance || (typeof window.speechSynthesis !== 'undefined' && window.speechSynthesis.speaking));
 
             if (isSameBtnSpeaking) {
                 stop();
@@ -6493,6 +6855,7 @@ async function checkAppVersion() {
             stop();
             if (!rawText || !rawText.trim()) return;
 
+            unlockAudioPlaybackSync();
             unlockBrowserSpeech();
             isStoppedByUser = false;
             currentBtn = buttonElement;
@@ -6505,6 +6868,9 @@ async function checkAppVersion() {
                 }
                 for (let i = 0; i < chunks.length; i++) {
                     if (isStoppedByUser) break;
+                    if (i + 1 < chunks.length) {
+                        getOrFetchChunkAudio(chunks[i + 1]).catch(() => {});
+                    }
                     const audioSrc = await getOrFetchChunkAudio(chunks[i]);
                     if (isStoppedByUser) break;
                     await playAudioPromise(audioSrc, buttonElement);
@@ -6525,12 +6891,24 @@ async function checkAppVersion() {
                 fallbackTimerId = null;
             }
             activeUtterance = null;
+            if (currentSourceNode) {
+                try {
+                    currentSourceNode.onended = null;
+                    currentSourceNode.stop();
+                    currentSourceNode.disconnect();
+                } catch (e) {}
+                currentSourceNode = null;
+            }
             if (currentAudio) {
                 try {
                     currentAudio.pause();
                     currentAudio.currentTime = 0;
                 } catch (e) {}
                 currentAudio = null;
+            }
+            if (currentObjectUrl) {
+                try { URL.revokeObjectURL(currentObjectUrl); } catch (e) {}
+                currentObjectUrl = null;
             }
             if ('speechSynthesis'in window) {
                 try { window.speechSynthesis.cancel(); } catch (e) {}
@@ -6666,16 +7044,20 @@ async function checkAppVersion() {
                     const data = await response.json();
                     const replyStr = (data && data.reply) ? String(data.reply) : '';
                     const isQuotaOrOverload =
-                        (data && (data.status === 'quota_exhausted' || data.retryWithNextKey === true)) ||
-                        /quá tải|quota|429|RESOURCE_EXHAUSTED/i.test(replyStr);
-                    if (isQuotaOrOverload && attempt < maxRetries) {
-                        if (typeof data.usedKeyIndex === 'number' && !excludedKeys.includes(data.usedKeyIndex)) {
-                            excludedKeys.push(data.usedKeyIndex);
+                        (data && (data.status === 'quota_exhausted' || data.status === 'error' || data.retryWithNextKey === true)) ||
+                        /quá tải|quota|429|RESOURCE_EXHAUSTED/i.test(replyStr) ||
+                        !replyStr.trim();
+                    if (isQuotaOrOverload) {
+                        if (attempt < maxRetries) {
+                            if (data && typeof data.usedKeyIndex === 'number' && !excludedKeys.includes(data.usedKeyIndex)) {
+                                excludedKeys.push(data.usedKeyIndex);
+                            }
+                            const statusText = document.getElementById('foxStatusText');
+                            if (statusText) statusText.innerText = "Đang phân tích...";
+                            await new Promise(r => setTimeout(r, 400));
+                            continue;
                         }
-                        const statusText = document.getElementById('foxStatusText');
-                        if (statusText) statusText.innerText = "Đang phân tích...";
-                        await new Promise(r => setTimeout(r, 400));
-                        continue;
+                        throw new Error(replyStr || 'Máy chủ AI tạm thời quá tải.');
                     }
                     return data;
                 }
@@ -6821,7 +7203,7 @@ async function checkAppVersion() {
         let scanReportToSend = "";
 
         if (hasNewUpload) {
-            userDisplayHtml = `<img src="${uploadedImageBase64}"class="fox-preview-img"><br>` + safeUserText;
+            userDisplayHtml = `<img src="${uploadedImageBase64}" class="fox-preview-img"><br>` + safeUserText;
             imgBase64ToSend = uploadedImageBase64;
             activeConversationImageBase64 = uploadedImageBase64;
             activeConversationImageScanReport = uploadedImageScanReport;
@@ -6978,7 +7360,7 @@ async function checkAppVersion() {
         const safeText = sanitizeChatHtml(text);
         const formattedText = sender === 'bot' ? formatMathText(safeText) : safeText;
         let actionBtns = sender === 'bot'
-            ? `<button class="fox-speak-btn"onclick="speakFoxText(this)"title="Nghe AI đọc phản hồi">Nghe</button><button class="fox-copy-btn"onclick="copyFoxText(this)">Copy</button><button class="fox-export-btn"onclick="exportChatReport(this)">Tải báo cáo</button>`
+            ? `<button class="fox-speak-btn" onclick="speakFoxText(this)" title="Nghe AI đọc phản hồi">Nghe</button><button class="fox-copy-btn" onclick="copyFoxText(this)">Copy</button><button class="fox-export-btn" onclick="exportChatReport(this)">Tải lịch sử chat bot</button>`
             : '';
         let actionsBar = sender === 'bot' ? `<div class="fox-msg-actions-bar">${actionBtns}</div>` : '';
         html += `<div class="fox-msg-group"><div class="fox-msg-bubble">${formattedText}</div>${actionsBar}</div>`;
@@ -7427,7 +7809,7 @@ async function checkAppVersion() {
     };
 
     window.syncFeatureToReport = function (featureType) {
-        if (isContinuousMode || (modeSelect && modeSelect.value === 'continuous')) {
+        if (featureType !== "db" && (isContinuousMode || (modeSelect && modeSelect.value === 'continuous'))) {
             return;
         }
         if (typeof syncExportReportButtonVisibility === "function") syncExportReportButtonVisibility();
@@ -7717,17 +8099,20 @@ async function checkAppVersion() {
             const mainCanvas = document.getElementById("oscilloscope");
             let dbImg = null;
             if (mainCanvas && mainCanvas.width > 0 && (typeof getDisplayMode === "function" && getDisplayMode() === "dbMeter")) {
-                try { dbImg = mainCanvas.toDataURL("image/png"); } catch (e) {}
+                dbImg = captureCompactCanvasBase64(mainCanvas);
             }
-            const buildDbEntry = (histArr, chTag) => {
+            const buildDbEntry = (histArr, chTag, chKey) => {
                 const vals = histArr.map(item => typeof item === "number" ? item : (item.db || item.val || 0)).filter(v => v > 0);
                 if (vals.length === 0) return null;
                 const lMin = Math.min(...vals);
                 const lMax = Math.max(...vals);
-                const lAvg = vals.reduce((a, b) => a + b, 0) / vals.length;
+                const lAvg = computeDbHistoryMean(histArr) || (vals.reduce((a, b) => a + b, 0) / vals.length);
                 let rEst = 1.0;
-                if (typeof sourceRefState !== "undefined" && sourceRefState && sourceRefState.r0 > 0 && sourceRefState.L0 > 0) {
-                    rEst = Number((sourceRefState.r0 * Math.pow(10, (sourceRefState.L0 - lAvg) / 20)).toFixed(2));
+                const chRef = (chKey === "B" && typeof getEffectiveSourceRefB === "function") ? getEffectiveSourceRefB() : null;
+                const refR0 = chRef ? chRef.r0 : ((typeof sourceRefState !== "undefined" && sourceRefState) ? sourceRefState.r0 : null);
+                const refL0 = chRef ? chRef.L0 : ((typeof sourceRefState !== "undefined" && sourceRefState) ? sourceRefState.L0 : null);
+                if (refR0 > 0 && refL0 > 0) {
+                    rEst = Number((refR0 * Math.pow(10, (refL0 - lAvg) / 20)).toFixed(2));
                 }
                 return {
                     kenh: chTag,
@@ -7741,11 +8126,11 @@ async function checkAppVersion() {
             };
             const listDb = [];
             if (hasDbA) {
-                const eA = buildDbEntry(dbHistoryA, isDual ? "Kênh A" : "");
+                const eA = buildDbEntry(dbHistoryA, isDual ? "Kênh A" : "", "A");
                 if (eA) listDb.push(eA);
             }
             if (hasDbB) {
-                const eB = buildDbEntry(dbHistoryB, "Kênh B");
+                const eB = buildDbEntry(dbHistoryB, "Kênh B", "B");
                 if (eB) listDb.push(eB);
             }
             if (listDb.length === 0) {

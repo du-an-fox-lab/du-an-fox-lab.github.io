@@ -404,7 +404,7 @@
                             <path d="M12 8v8M8 12h8"></path>
                         </svg>Tính khoảng cách nguồn âm</button>
                     <button type="button" id="btnSyncDbReport" class="btn-green" onclick="syncFeatureToReport('db')"
-                        title="Đồng bộ số liệu &amp; biểu đồ mức cường độ âm sang Phần III báo cáo">Đồng bộ báo
+                        title="Đồng bộ số liệu &amp; biểu đồ mức cường độ âm sang Phần IV báo cáo">Đồng bộ báo
                         cáo</button>
                 </div>
             </div>
@@ -540,19 +540,19 @@
                     </div>
                     <p style="margin:0 0 10px 0; color:#334155; font-size:12.5px;">
                         Đặt Micro cách nguồn âm một khoảng tự chọn <b>r₀</b> (VD: <code>0.5</code> m), nhập <b>r₀</b>
-                        rồi bấm <b>"Đo lấy mốc L₀ (1.5s)"</b> (hoặc nhập trực tiếp cặp số <b>r₀, L₀</b> từ đề bài).
+                        rồi bấm nút đo mốc <b>L₀</b> (hoặc nhập trực tiếp <b>r₀, L₀</b> từ đề bài).
                     </p>
 
-                    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
+                    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:8px;">
                         <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:135px;">
-                            <label for="sourceRefR0Input" style="font-weight:700; color:#0f172a; white-space:nowrap;">r₀
+                            <label id="sourceRefR0Label" for="sourceRefR0Input" style="font-weight:700; color:#0f172a; white-space:nowrap;">r₀
                                 (m):</label>
                             <input type="number" id="sourceRefR0Input" placeholder="VD: 0.5" min="0.01" max="100"
-                                step="0.05" oninput="syncSourceRefFromInputs()"
+                                step="0.01" oninput="syncSourceRefFromInputs()"
                                 style="width:100%; padding:5px 8px; border:1px solid #93c5fd; border-radius:6px; font-weight:700; text-align:center; background:#ffffff; color:#0f172a;">
                         </div>
                         <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:135px;">
-                            <label for="sourceRefL0Input" style="font-weight:700; color:#0f172a; white-space:nowrap;">L₀
+                            <label id="sourceRefL0Label" for="sourceRefL0Input" style="font-weight:700; color:#0f172a; white-space:nowrap;">L₀
                                 (dB):</label>
                             <input type="number" id="sourceRefL0Input" placeholder="Tự đo / nhập" min="10" max="140"
                                 step="0.1" oninput="syncSourceRefFromInputs()"
@@ -560,10 +560,31 @@
                         </div>
                     </div>
 
+                    <div id="sourceRefBGroup" style="display:none; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px; padding-top:8px; border-top:1px dashed #bfdbfe;">
+                        <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:135px;">
+                            <label for="sourceRefR0BInput" style="font-weight:700; color:#1d4ed8; white-space:nowrap;">r₀,B
+                                (m):</label>
+                            <input type="number" id="sourceRefR0BInput" placeholder="Giống A" min="0.01" max="100"
+                                step="0.01" oninput="syncSourceRefFromInputs()"
+                                style="width:100%; padding:5px 8px; border:1px solid #93c5fd; border-radius:6px; font-weight:700; text-align:center; background:#ffffff; color:#0f172a;">
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:135px;">
+                            <label for="sourceRefL0BInput" style="font-weight:700; color:#1d4ed8; white-space:nowrap;">L₀,B
+                                (dB):</label>
+                            <input type="number" id="sourceRefL0BInput" placeholder="Tự đo / nhập" min="10" max="140"
+                                step="0.1" oninput="syncSourceRefFromInputs()"
+                                style="width:100%; padding:5px 8px; border:1px solid #93c5fd; border-radius:6px; font-weight:700; text-align:center; background:#ffffff; color:#0f172a;">
+                        </div>
+                    </div>
+
                     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-                        <button type="button" id="btnMeasureSourceL0" class="btn-blue" onclick="measureSourceRefL0()"
-                            style="flex:2; min-width:170px; padding:7px 10px; font-size:12.5px;">Đo lấy mốc L₀
+                        <button type="button" id="btnMeasureSourceL0" class="btn-blue" onclick="measureSourceRefL0('both')"
+                            style="flex:2; min-width:165px; padding:7px 10px; font-size:12.5px;">Đo lấy mốc L₀
                             (1.5s)</button>
+                        <button type="button" id="btnMeasureSourceL0A" class="btn-green" onclick="measureSourceRefL0('A')"
+                            style="display:none; flex:1; min-width:85px; padding:7px 8px; font-size:12px;">Đo A (1.5s)</button>
+                        <button type="button" id="btnMeasureSourceL0B" class="btn-blue" onclick="measureSourceRefL0('B')"
+                            style="display:none; flex:1; min-width:85px; padding:7px 8px; font-size:12px;">Đo B (1.5s)</button>
                         <button type="button" class="btn-slate" onclick="clearSourceRefCalibration()"
                             style="flex:1; min-width:95px; padding:7px 10px; font-size:12px;">Xóa mốc r₀, L₀</button>
                     </div>
@@ -749,7 +770,7 @@
                         <div class="fox-msg-actions-bar">
                             <button class="fox-speak-btn" onclick="speakFoxText(this)"
                                 title="Nghe AI đọc phản hồi">Nghe</button>
-                            <button class="fox-export-btn" onclick="exportChatReport(this)">Tải báo cáo</button>
+                            <button class="fox-export-btn" onclick="exportChatReport(this)">Tải lịch sử chat bot</button>
                         </div>
                     </div>
                 </div>
