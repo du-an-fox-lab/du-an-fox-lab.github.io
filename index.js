@@ -1779,8 +1779,9 @@ async function checkAppVersion() {
         const autoT_ms = autoFreq > 0 ? (1000.0 / autoFreq) : 0;
         const relErrorPct = (autoFreq > 0) ? (Math.abs(res.f_Hz - autoFreq) / autoFreq) * 100.0 : null;
 
-        const cycleVal = (typeof res.nCycles === 'number' && res.nCycles > 0) ? res.nCycles : (res.T_ms > 0 ? res.dt_ms / res.T_ms : 0);
-        const cycleDisp = cycleVal > 0 ? Number(cycleVal.toFixed(2)).toString() : '--';
+        const rawCycles = (typeof res.nCycles === 'number' && res.nCycles > 0) ? res.nCycles : (res.T_ms > 0 ? res.dt_ms / res.T_ms : 0);
+        const roundedCycles = rawCycles > 0 ? Math.round(rawCycles * 100) / 100 : 0;
+        const cycleDisp = roundedCycles > 0 ? (Number.isInteger(roundedCycles) ? String(roundedCycles) : roundedCycles.toFixed(2)) : '--';
 
         let summaryHtml = `Đo 2 điểm: <span class="info-badge">Δt = ${res.dt_ms.toFixed(2)} ms</span> | ` +
             `<span class="info-badge">Số chu kì N = ${cycleDisp}</span> | ` +
@@ -1801,7 +1802,7 @@ async function checkAppVersion() {
             hudBody.innerHTML = `
                 <div class="ma-grid">
                     <div>• Khoảng thời gian Δt: <span class="ma-val-manual">${res.dt_ms.toFixed(2)} ms</span></div>
-                    <div>• Số chu kì đo (N): <span class="ma-val-manual">${cycleVal > 0 ? cycleVal.toFixed(2) + ' chu kì' : '--'}</span></div>
+                    <div>• Số chu kì đo (N): <span class="ma-val-manual">${cycleDisp !== '--' ? cycleDisp + ' chu kì' : '--'}</span></div>
                     <div>• Độ lệch pha Δφ: <span class="ma-val-manual">${res.deltaPhiRad.toFixed(2)} rad (${res.deltaPhiDeg.toFixed(1)}°)</span></div>
                     <div>• Chu kỳ đo 2 điểm (T): <span class="ma-val-manual">${res.T_ms.toFixed(2)} ms</span></div>
                     <div>• Tần số đo 2 điểm (f): <span class="ma-val-manual">${res.f_Hz.toFixed(2)} Hz</span></div>
@@ -1936,8 +1937,14 @@ async function checkAppVersion() {
 
         drawFrame();
 
-        const dispCyclesA = resA && resA.nCycles > 0 ? resA.nCycles.toFixed(2) : '--';
-        const dispCyclesB = resB && resB.nCycles > 0 ? resB.nCycles.toFixed(2) : '--';
+        const fmtCyc = (r) => {
+            if (!r || !(r.dt_ms > 0 && r.T_ms > 0)) return '--';
+            const raw = (typeof r.nCycles === 'number' && r.nCycles > 0) ? r.nCycles : (r.dt_ms / r.T_ms);
+            const v = Math.round(raw * 100) / 100;
+            return Number.isInteger(v) ? String(v) : v.toFixed(2);
+        };
+        const dispCyclesA = fmtCyc(resA);
+        const dispCyclesB = fmtCyc(resB);
 
         if (statusPrompt) {
             infoMessageText.innerHTML = statusPrompt;
@@ -7440,7 +7447,7 @@ async function checkAppVersion() {
                 const res = winInfo ? calculateFromGraphClicks(manualPoints[0], manualPoints[1], winInfo) : null;
                 if (res && res.dt_ms > 0 && res.T_ms > 0) {
                     const rawN = (typeof res.nCycles === "number" && res.nCycles > 0) ? res.nCycles : (res.dt_ms / res.T_ms);
-                    const N = Math.max(0.01, Number(rawN.toFixed(3)));
+                    const N = Math.max(0.01, Math.round(rawN * 100) / 100);
                     entry = { kenh: "", soChuKi: N, deltaT_ms: Number(res.dt_ms.toFixed(2)), imageBase64: snapImg };
                 }
             }
@@ -7479,7 +7486,7 @@ async function checkAppVersion() {
                     const resA = winA ? calculateFromGraphClicks(twoSourcePoints.A[0], twoSourcePoints.A[1], winA, "A") : null;
                     if (resA && resA.dt_ms > 0 && resA.T_ms > 0) {
                         const rawNA = (typeof resA.nCycles === "number" && resA.nCycles > 0) ? resA.nCycles : (resA.dt_ms / resA.T_ms);
-                        const nA = Math.max(0.01, Number(rawNA.toFixed(3)));
+                        const nA = Math.max(0.01, Math.round(rawNA * 100) / 100);
                         entryA = { kenh: "Kênh A", soChuKi: nA, deltaT_ms: Number(resA.dt_ms.toFixed(2)), imageBase64: snapImg };
                     }
                 }
@@ -7489,7 +7496,7 @@ async function checkAppVersion() {
                     const resB = winB ? calculateFromGraphClicks(twoSourcePoints.B[0], twoSourcePoints.B[1], winB, "B") : null;
                     if (resB && resB.dt_ms > 0 && resB.T_ms > 0) {
                         const rawNB = (typeof resB.nCycles === "number" && resB.nCycles > 0) ? resB.nCycles : (resB.dt_ms / resB.T_ms);
-                        const nB = Math.max(0.01, Number(rawNB.toFixed(3)));
+                        const nB = Math.max(0.01, Math.round(rawNB * 100) / 100);
                         entryB = { kenh: "Kênh B", soChuKi: nB, deltaT_ms: Number(resB.dt_ms.toFixed(2)), imageBase64: snapImg };
                     }
                 }
