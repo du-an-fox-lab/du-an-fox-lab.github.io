@@ -458,7 +458,26 @@ async function checkAppVersion() {
         cfg.active = false; cfg.index = 0; if (cfg.data) cfg.data.fill(0);
     }
 
+    function updateExportGraphButtonState() {
+        const btnExportGraphImg = document.getElementById('btnExportGraphImg');
+        if (!btnExportGraphImg) return;
+        const hasSignal = !!(channelConfig.A.active || channelConfig.B.active);
+        btnExportGraphImg.disabled = !hasSignal;
+    }
+
+    const btnExportGraphImgEl = document.getElementById('btnExportGraphImg');
+    if (btnExportGraphImgEl) {
+        btnExportGraphImgEl.addEventListener('click', () => {
+            if (typeof closeFeaturesDropdown === 'function') closeFeaturesDropdown();
+            if (typeof window.exportGraphCanvas === 'function') {
+                const modeLabel = (getDisplayMode() === 'dbMeter') ? 'MucCuongDoAm' : 'DaoDongKy';
+                window.exportGraphCanvas('#oscilloscope', modeLabel);
+            }
+        });
+    }
+
     function updateAnalysisButtonState() {
+        updateExportGraphButtonState();
         const mode = getActiveChannelMode();
         const surveyMode = modeSelect.value;
         const displayMode = getDisplayMode();
@@ -1464,7 +1483,8 @@ async function checkAppVersion() {
     function snapToWaveFeature(winInfo, clickX, clickY, width, height) {
         const data = winInfo.slice;
         const N = winInfo.samplesNeeded;
-        const rawExactIdx = Math.max(0, Math.min(N - 1, (clickX / width) * N));
+        const halfN = (typeof winInfo.halfSamples === 'number') ? winInfo.halfSamples : Math.floor(N / 2);
+        const rawExactIdx = Math.max(0, Math.min(N - 1, ((clickX - width / 2) / Math.max(1, width)) * N + halfN));
 
         // Bán kính bắt dính thông minh khoảng 14px trên màn hình để dễ chọn chuẩn đỉnh/đáy/nút sóng
         const snapRadiusSamples = Math.max(2, Math.round((14 / Math.max(1, width)) * N));
@@ -1652,30 +1672,50 @@ async function checkAppVersion() {
         };
     }
 
-    function drawManualAnalysisOverlay(ctx, width, height) {
-        if (!isManualAnalysisMode || getDisplayMode() !== 'oscilloscope' || getActiveChannelMode() !== '1') return;
-        const winInfo = getVisibleChannelAWindow();
-        if (!winInfo || manualPoints.length === 0) return;
-
-        // Sử dụng đúng N = winInfo.samplesNeeded khớp 100% với drawWaveform
+    function buildWaveOverlayCoords(channelKey, winInfo, points, width, boxY, boxH) {
+        if (!winInfo || !Array.isArray(points) || points.length === 0) return [];
+        const cfg = channelConfig[channelKey];
         const N = winInfo.samplesNeeded;
         const halfN = (typeof winInfo.halfSamples === 'number') ? winInfo.halfSamples : Math.floor(N / 2);
-        const smoothedDisplay = (channelConfig.A && channelConfig.A.data && typeof computeSmoothedDisplaySlice === 'function')
-            ? computeSmoothedDisplaySlice(channelConfig.A.data, channelConfig.A.data.length, channelConfig.A.index, winInfo.startIdx, N, oscAmpGainA)
+        const ampGain = (channelKey === 'B') ? oscAmpGainB : oscAmpGainA;
+        const smoothedDisplay = (cfg && cfg.data && typeof computeSmoothedDisplaySlice === 'function')
+            ? computeSmoothedDisplaySlice(cfg.data, cfg.data.length, cfg.index, winInfo.startIdx, N, ampGain)
             : null;
-        const coords = manualPoints.map((pt, index) => {
+        const step = Math.max(1, Math.floor(N / (Math.max(1, width) * 2)));
+
+        return points.map((pt) => {
             const localIdx = pt.absIdx - winInfo.startIdx;
             const x = (width / 2) + ((localIdx - halfN) / N) * width;
             let dispY = pt.y;
             if (smoothedDisplay && smoothedDisplay.length === N) {
                 const clampedLocal = Math.max(0, Math.min(N - 1, localIdx));
-                const i0 = Math.max(0, Math.min(N - 2, Math.floor(clampedLocal)));
-                const frac = Math.max(0, Math.min(1, clampedLocal - i0));
-                dispY = smoothedDisplay[i0] + frac * (smoothedDisplay[i0 + 1] - smoothedDisplay[i0]);
+                const k0 = Math.max(0, Math.min(N - 1, Math.floor(clampedLocal / step) * step));
+                const k1 = Math.max(0, Math.min(N - 1, k0 + step));
+                if (k1 > k0) {
+                    const frac = Math.max(0, Math.min(1, (clampedLocal - k0) / (k1 - k0)));
+                    const y0 = Math.max(boxY, Math.min(boxY + boxH, boxY + boxH / 2 - (smoothedDisplay[k0] * currentZoomY * boxH / 2)));
+                    const y1 = Math.max(boxY, Math.min(boxY + boxH, boxY + boxH / 2 - (smoothedDisplay[k1] * currentZoomY * boxH / 2)));
+                    return { x, y: y0 + frac * (y1 - y0), pt };
+                }
+                dispY = smoothedDisplay[k0];
             }
-            const y = Math.max(0, Math.min(height, height / 2 - (dispY * currentZoomY * height / 2)));
-            return { x, y, label: index === 0 ? 'P₁' : 'P₂', color: index === 0 ? '#f59e0b' : '#10b981' };
+            const y = Math.max(boxY, Math.min(boxY + boxH, boxY + boxH / 2 - (dispY * currentZoomY * boxH / 2)));
+            return { x, y, pt };
         });
+    }
+
+    function drawManualAnalysisOverlay(ctx, width, height) {
+        if (!isManualAnalysisMode || getDisplayMode() !== 'oscilloscope' || getActiveChannelMode() !== '1') return;
+        const winInfo = getVisibleChannelAWindow();
+        if (!winInfo || manualPoints.length === 0) return;
+
+        // Sử dụng đúng điểm nằm chính xác trên đường sóng (đồng bộ làm mượt, hệ số khuếch đại và mức zoom)
+        const coords = buildWaveOverlayCoords('A', winInfo, manualPoints, width, 0, height).map((c, index) => ({
+            x: c.x,
+            y: c.y,
+            label: index === 0 ? 'P₁' : 'P₂',
+            color: index === 0 ? '#f59e0b' : '#10b981'
+        }));
 
         ctx.save();
         // Nếu có đủ 2 điểm, tô vùng chênh lệch thời gian Δt giữa P1 và P2
@@ -1939,23 +1979,21 @@ async function checkAppVersion() {
         if (!winA || !winB) return;
 
         const subH = height / 2;
-        const halfA = (typeof winA.halfSamples === 'number') ? winA.halfSamples : Math.floor(winA.samplesNeeded / 2);
-        const halfB = (typeof winB.halfSamples === 'number') ? winB.halfSamples : Math.floor(winB.samplesNeeded / 2);
-
         const ptsA = Array.isArray(twoSourcePoints.A) ? twoSourcePoints.A : [];
         const ptsB = Array.isArray(twoSourcePoints.B) ? twoSourcePoints.B : [];
 
-        const coordsA = ptsA.map((pt, idx) => ({
-            x: (width / 2) + (((pt.absIdx - winA.startIdx) - halfA) / winA.samplesNeeded) * width,
-            y: Math.max(4, Math.min(subH - 4, subH / 2 - (pt.y * currentZoomY * subH / 2))),
+        // Tính lần lượt từng kênh để không ghi đè bộ đệm tạm _oscSmoothScratchA của computeSmoothedDisplaySlice
+        const coordsA = buildWaveOverlayCoords('A', winA, ptsA, width, 0, subH).map((c, idx) => ({
+            x: c.x,
+            y: c.y,
             label: idx === 0 ? 'P_A1' : 'P_A2',
             color: idx === 0 ? '#f59e0b' : '#ea580c',
             textCol: idx === 0 ? '#b45309' : '#9a3412'
         }));
 
-        const coordsB = ptsB.map((pt, idx) => ({
-            x: (width / 2) + (((pt.absIdx - winB.startIdx) - halfB) / winB.samplesNeeded) * width,
-            y: Math.max(subH + 4, Math.min(height - 4, subH + subH / 2 - (pt.y * currentZoomY * subH / 2))),
+        const coordsB = buildWaveOverlayCoords('B', winB, ptsB, width, subH, subH).map((c, idx) => ({
+            x: c.x,
+            y: c.y,
             label: idx === 0 ? 'P_B1' : 'P_B2',
             color: idx === 0 ? '#10b981' : '#0284c7',
             textCol: idx === 0 ? '#047857' : '#0369a1'
@@ -2018,7 +2056,7 @@ async function checkAppVersion() {
             ctx.strokeStyle = '#ffffff';
             ctx.stroke();
 
-            drawLabelWithPill(ctx, pt.label, pt.x, Math.max(6, pt.y - 22), 'center', 'top', pt.textCol);
+            drawLabelWithPill(ctx, pt.label, pt.x, Math.max(6, Math.min(subH - 22, pt.y - 22)), 'center', 'top', pt.textCol);
         });
 
         // Vẽ 2 mốc trên Đồ thị 2 (Kênh B: subH -> height)
@@ -2040,7 +2078,7 @@ async function checkAppVersion() {
             ctx.strokeStyle = '#ffffff';
             ctx.stroke();
 
-            drawLabelWithPill(ctx, pt.label, pt.x, Math.max(subH + 6, pt.y - 22), 'center', 'top', pt.textCol);
+            drawLabelWithPill(ctx, pt.label, pt.x, Math.max(subH + 6, Math.min(height - 22, pt.y - 22)), 'center', 'top', pt.textCol);
         });
 
         ctx.restore();
@@ -5358,7 +5396,31 @@ async function checkAppVersion() {
         return protectedStr.replace(/\n/g, '<br>');
     }
 
-    function toggleChat() { const widget = document.getElementById('fox-chat-widget'); widget.classList.toggle('open'); if (widget.classList.contains('open')) { setTimeout(() => document.getElementById('fox-chat-input').focus(), 300); } else if (typeof KhoaHocTTS !== 'undefined') { KhoaHocTTS.stop(); } }
+    let greetingPreloaded = false;
+    function toggleChat() {
+        const widget = document.getElementById('fox-chat-widget');
+        widget.classList.toggle('open');
+        if (widget.classList.contains('open')) {
+            setTimeout(() => document.getElementById('fox-chat-input').focus(), 300);
+            if (!greetingPreloaded && typeof KhoaHocTTS !== 'undefined' && typeof KhoaHocTTS.preload === 'function') {
+                greetingPreloaded = true;
+                const firstMsgRow = document.querySelector('#fox-chat-content .fox-msg-bot');
+                const bubble = firstMsgRow ? firstMsgRow.querySelector('.fox-msg-bubble') : null;
+                const greetBtn = firstMsgRow ? firstMsgRow.querySelector('.fox-speak-btn') : null;
+                if (bubble) {
+                    const clone = bubble.cloneNode(true);
+                    clone.querySelectorAll('mjx-container, mjx-assistive-mml, script, style').forEach(el => el.remove());
+                    const greetText = (clone.innerText || clone.textContent || '').trim();
+                    if (greetText) {
+                        if (greetBtn && !greetBtn.dataset.speakText) greetBtn.dataset.speakText = greetText;
+                        KhoaHocTTS.preload(greetText);
+                    }
+                }
+            }
+        } else if (typeof KhoaHocTTS !== 'undefined') {
+            KhoaHocTTS.stop();
+        }
+    }
     function toggleChatTheme() { const chatBox = document.getElementById('fox-chat-box'); chatBox.classList.toggle('light-theme'); }
     function updateFoxLiveFrequency(freq) { const freqTag = document.getElementById('foxLiveFreqTag'); if (freqTag) freqTag.innerText = freq.toFixed(1) + 'Hz'; }
 
@@ -5900,6 +5962,52 @@ async function checkAppVersion() {
         let fallbackTimerId = null;
         let isStoppedByUser = false;
         const audioCache = new Map();
+        const pendingFetches = new Map();
+
+        function prepareChunk(chunk) {
+            const plainChunk = chuanHoaVanBanThuan(chunk)
+                .replace(/\n+/g, '. ')
+                .replace(/\s*=\s*/g, ' bằng ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            const ssmlString = taoChuoiSSML(chunk);
+            const cacheKey = plainChunk || ssmlString;
+            return { plainChunk, ssmlString, cacheKey };
+        }
+
+        function getOrFetchChunkAudio(chunk) {
+            const { plainChunk, ssmlString, cacheKey } = prepareChunk(chunk);
+            if (audioCache.has(cacheKey)) {
+                return Promise.resolve(audioCache.get(cacheKey));
+            }
+            if (pendingFetches.has(cacheKey)) {
+                return pendingFetches.get(cacheKey);
+            }
+            const fetchPromise = fetchAudioFromGAS(ssmlString, plainChunk)
+                .then((audioSrc) => {
+                    audioCache.set(cacheKey, audioSrc);
+                    pendingFetches.delete(cacheKey);
+                    return audioSrc;
+                })
+                .catch((err) => {
+                    pendingFetches.delete(cacheKey);
+                    throw err;
+                });
+            pendingFetches.set(cacheKey, fetchPromise);
+            return fetchPromise;
+        }
+
+        async function preloadAudio(rawText) {
+            if (!rawText || !rawText.trim()) return;
+            try {
+                const chunks = chiaNhoVanBan(rawText, CONFIG.maxChunkChars);
+                for (let i = 0; i < chunks.length; i++) {
+                    await getOrFetchChunkAudio(chunks[i]);
+                }
+            } catch (_) {
+                // Bỏ qua lỗi preload ngầm để tránh kích hoạt fallback trình duyệt ngoài ý muốn
+            }
+        }
 
         function chuyenDoiLaTeX(text) {
             if (!text) return '';
@@ -6256,24 +6364,16 @@ async function checkAppVersion() {
             unlockBrowserSpeech();
             isStoppedByUser = false;
             currentBtn = buttonElement;
-            updateBtnUI(buttonElement, '⏳ Đang tải giọng...', true);
 
             try {
                 const chunks = chiaNhoVanBan(rawText, CONFIG.maxChunkChars);
+                const firstReady = chunks.length > 0 && audioCache.has(prepareChunk(chunks[0]).cacheKey);
+                if (!firstReady) {
+                    updateBtnUI(buttonElement, '⏳ Đang tải giọng...', true);
+                }
                 for (let i = 0; i < chunks.length; i++) {
                     if (isStoppedByUser) break;
-                    const plainChunk = chuanHoaVanBanThuan(chunks[i])
-                        .replace(/\n+/g, '. ')
-                        .replace(/\s*=\s*/g, 'bằng ')
-                        .replace(/\s+/g, ' ')
-                        .trim();
-                    const ssmlString = taoChuoiSSML(chunks[i]);
-                    const cacheKey = plainChunk || ssmlString;
-                    let audioSrc = audioCache.get(cacheKey);
-                    if (!audioSrc) {
-                        audioSrc = await fetchAudioFromGAS(ssmlString, plainChunk);
-                        audioCache.set(cacheKey, audioSrc);
-                    }
+                    const audioSrc = await getOrFetchChunkAudio(chunks[i]);
                     if (isStoppedByUser) break;
                     await playAudioPromise(audioSrc, buttonElement);
                 }
@@ -6320,7 +6420,8 @@ async function checkAppVersion() {
 
         return {
             speak: toggleSpeak,
-            stop: stop
+            stop: stop,
+            preload: preloadAudio
         };
     })();
 
@@ -6744,6 +6845,9 @@ async function checkAppVersion() {
             if (cBtn) cBtn.dataset.copyText = plainRaw;
             const sBtn = row.querySelector('.fox-speak-btn');
             if (sBtn) sBtn.dataset.speakText = plainRaw;
+            if (plainRaw && typeof KhoaHocTTS !== 'undefined' && typeof KhoaHocTTS.preload === 'function') {
+                KhoaHocTTS.preload(plainRaw);
+            }
         }
         chatContent.appendChild(row); chatContent.scrollTop = chatContent.scrollHeight;
 
@@ -6815,9 +6919,20 @@ async function checkAppVersion() {
         font-weight: 600;
         cursor: pointer;
         backdrop-filter: blur(4px);
-        transition: background 0.15s, transform 0.08s, opacity 0.15s;
+        transition: background 0.15s, transform 0.08s, opacity 0.15s, visibility 0.15s;
         user-select: none;
         line-height: 1.2;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      *:hover > .gs-snap-btn,
+      *:focus-within > .gs-snap-btn,
+      .gs-snap-btn:hover,
+      .gs-snap-btn:focus-visible {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
       }
       .gs-snap-btn:hover {
         background: #0284c7;

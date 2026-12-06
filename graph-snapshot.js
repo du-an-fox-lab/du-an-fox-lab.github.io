@@ -48,9 +48,20 @@
         font-weight: 600;
         cursor: pointer;
         backdrop-filter: blur(4px);
-        transition: background 0.15s, transform 0.08s, opacity 0.15s;
+        transition: background 0.15s, transform 0.08s, opacity 0.15s, visibility 0.15s;
         user-select: none;
         line-height: 1.2;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      *:hover > .gs-snap-btn,
+      *:focus-within > .gs-snap-btn,
+      .gs-snap-btn:hover,
+      .gs-snap-btn:focus-visible {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
       }
       .gs-snap-btn:hover {
         background: #0284c7;

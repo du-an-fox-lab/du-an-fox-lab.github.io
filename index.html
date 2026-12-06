@@ -139,6 +139,7 @@
                         <button id="btnOscCalib" class="btn-orange feature-menu-btn" style="display: none;" onclick="if (window.closeFeaturesDropdown) window.closeFeaturesDropdown(); openOscCalibModal()">Hiệu
                             chỉnh biên độ</button>
                         <button id="btnCalib" class="btn-orange feature-menu-btn" style="display: none;">Hiệu chuẩn</button>
+                        <button type="button" id="btnExportGraphImg" class="btn-slate feature-menu-btn" disabled title="Chụp và tải xuống ảnh đồ thị hiện tại">Xuất ảnh đồ thị</button>
                     </div>
                 </div>
                 <button id="resetButton" class="btn-orange">Làm mới</button>
@@ -176,7 +177,7 @@
     </div>
 
     <div id="oscilloscopeWrapper">
-        <canvas id="oscilloscope"></canvas>
+        <canvas id="oscilloscope" data-no-export="true"></canvas>
         <div id="manualAnalysisHud">
             <div class="ma-header">
                 <span>KẾT QUẢ PHÂN TÍCH 2 ĐIỂM &amp; ĐỐI CHIẾU TỰ ĐỘNG</span>
@@ -206,13 +207,15 @@
                 <div style="display:flex; align-items:center; gap:6px;">
                     <button id="btnToggleFftTable" class="btn-blue" style="display:none;"
                         onclick="toggleFftHarmonicTable()">Bảng tần số &amp; họa âm</button>
+                    <button type="button" class="btn-slate" onclick="exportGraphCanvas('#fftDisplayCanvas', 'PhoTanSo_FFT')"
+                        title="Chụp và tải xuống ảnh đồ thị phổ FFT">Xuất ảnh</button>
                     <button type="button" id="btnSyncFftReport" class="btn-green" onclick="syncFeatureToReport('fft')"
                         title="Đồng bộ kết quả &amp; đồ thị phổ FFT sang Phần II báo cáo">Đồng bộ báo cáo</button>
                 </div>
             </div>
             <div class="fft-canvas-container" id="fftCanvasContainer">
                 <div class="fft-canvas-wrap" style="position:relative; flex:1; min-width:0; height:100%; display:flex;">
-                    <canvas id="fftDisplayCanvas" class="modal-display-canvas"></canvas>
+                    <canvas id="fftDisplayCanvas" class="modal-display-canvas" data-no-export="true"></canvas>
                 </div>
                 <div id="fftHarmonicTablePanel" class="fft-harmonic-table-panel">
                     <div class="fft-ht-header">
@@ -262,13 +265,15 @@
                         style="display: none !important; margin-left: 4px;" class="btn-blue">Kết quả</button>
                     <button id="tsEquationBtn" onclick="showTsEquationModal()"
                         style="display: none !important; margin-left: 4px;" class="btn-slate">Phương trình</button>
+                    <button type="button" class="btn-slate" onclick="exportGraphCanvas('#twoSourceCanvas', 'HaiNguonAm')"
+                        style="margin-left: 4px;" title="Chụp và tải xuống ảnh đồ thị 2 nguồn âm">Xuất ảnh</button>
                     <button type="button" id="btnSyncTwoSourceReport" onclick="syncFeatureToReport('twoSource')"
                         class="btn-green" style="margin-left: 4px;" title="Đồng bộ kết quả 2 nguồn âm sang báo cáo">Đồng
                         bộ báo cáo</button>
                 </div>
             </div>
             <div class="fft-canvas-container" id="tsContainer">
-                <canvas id="twoSourceCanvas" class="modal-display-canvas"></canvas>
+                <canvas id="twoSourceCanvas" class="modal-display-canvas" data-no-export="true"></canvas>
 
                 <div id="hudResults" class="hud-overlay">
                     <div class="hud-title">BẢNG KẾT QUẢ ĐỐI CHIẾU</div>
@@ -330,13 +335,15 @@
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
                     <button id="kinResultBtn" onclick="toggleKinematicsResultHud()" class="btn-blue">Kết quả</button>
+                    <button type="button" class="btn-slate" onclick="exportGraphCanvas('#kinematicsCanvas', 'DoThiLienQuan')"
+                        title="Chụp và tải xuống ảnh đồ thị liên quan">Xuất ảnh</button>
                     <button type="button" id="btnSyncKinematicsReport" onclick="syncFeatureToReport('kinematics')"
                         class="btn-green" title="Đồng bộ đồ thị &amp; thông số dao động sang Phần II báo cáo">Đồng bộ
                         báo cáo</button>
                 </div>
             </div>
             <div class="fft-canvas-container" id="kinContainer">
-                <canvas id="kinematicsCanvas" class="modal-display-canvas"></canvas>
+                <canvas id="kinematicsCanvas" class="modal-display-canvas" data-no-export="true"></canvas>
 
                 <div id="kinResultHud" class="hud-overlay"
                     style="top: 14px; left: 14px; max-width: min(560px, calc(100% - 28px));">

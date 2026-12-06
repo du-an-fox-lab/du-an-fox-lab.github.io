@@ -1787,6 +1787,19 @@ canvas {
     transform: none;
     filter: none;
 }
+.features-dropdown-menu #btnExportGraphImg:not(:disabled) {
+    background: rgba(20, 184, 166, 0.18);
+    border: 1px solid rgba(45, 212, 191, 0.42);
+    border-left: 3.5px solid #2dd4bf;
+    color: #ccfbf1 !important;
+}
+.features-dropdown-menu #btnExportGraphImg:not(:disabled):hover {
+    background: rgba(20, 184, 166, 0.32);
+    border-color: #5eead4;
+    color: #ffffff !important;
+    transform: none;
+    filter: none;
+}
 .features-dropdown-menu > button:disabled,
 .features-dropdown-menu .analysis-point-dropdown > button:disabled {
     background: #0f172a !important;
