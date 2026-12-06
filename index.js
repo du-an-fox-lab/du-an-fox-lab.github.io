@@ -438,8 +438,8 @@ async function checkAppVersion() {
 
     // audioCtx, sampleRate, isPaused, isContinuousMode, stopTimer đã được khai báo an toàn ở đầu tệp
     const channelConfig = {
-        A: { stream: null, source: null, splitter: null, channelGain: null, workletNode: null, filterHP: null, filterLP: null, dummy: null, data: null, index: 0, color: '#dc2626', active: false },
-        B: { stream: null, source: null, splitter: null, channelGain: null, workletNode: null, filterHP: null, filterLP: null, dummy: null, data: null, index: 0, color: '#2563eb', active: false }
+        A: { stream: null, source: null, splitter: null, channelGain: null, workletNode: null, filterHP: null, filterNotch50: null, filterNotch60: null, filterLP: null, dummy: null, data: null, index: 0, color: '#dc2626', active: false },
+        B: { stream: null, source: null, splitter: null, channelGain: null, workletNode: null, filterHP: null, filterNotch50: null, filterNotch60: null, filterLP: null, dummy: null, data: null, index: 0, color: '#2563eb', active: false }
     };
     let lastCorrelateTime = 0, targetFPS = 60, lastDrawTime = performance.now();
 
@@ -453,6 +453,8 @@ async function checkAppVersion() {
         if (cfg.splitter) { try { cfg.splitter.disconnect(); } catch (e) { } cfg.splitter = null; }
         if (cfg.source) { try { cfg.source.disconnect(); } catch (e) { } cfg.source = null; }
         if (cfg.filterHP) { try { cfg.filterHP.disconnect(); } catch (e) { } cfg.filterHP = null; }
+        if (cfg.filterNotch50) { try { cfg.filterNotch50.disconnect(); } catch (e) { } cfg.filterNotch50 = null; }
+        if (cfg.filterNotch60) { try { cfg.filterNotch60.disconnect(); } catch (e) { } cfg.filterNotch60 = null; }
         if (cfg.filterLP) { try { cfg.filterLP.disconnect(); } catch (e) { } cfg.filterLP = null; }
         if (cfg.dummy) { try { cfg.dummy.disconnect(); } catch (e) { } cfg.dummy = null; }
         cfg.active = false; cfg.index = 0; if (cfg.data) cfg.data.fill(0);
@@ -870,55 +872,100 @@ async function checkAppVersion() {
         return val.toFixed(decimals);
     }
 
-    // Bộ lọc làm mượt pha không giữ nguyên hình dạng thực (Zero-Phase Fidelity Filter)
-    // Giữ trọn hình dạng sóng & độ lệch nền thực tế trên màn hình chính, chỉ khử nhiễu răng cưa siêu cao tần
+    // Bộ lọc thông thấp / trích xuất thành phần điều hòa cơ bản pha không (Zero-Phase Fundamental Lock-In Filter)
+    // Giữ trọn pha, tần số và đường bao biên độ thực của dao động điều hòa u(t), triệt tiêu họa âm bậc cao (2f, 3f...) gây méo v(t), a(t)
     function zeroPhaseSmoothSignal(rawArr, fHz, fs) {
         const N = rawArr.length;
         const clean = new Float32Array(N);
         if (N === 0) return clean;
-        for (let i = 0; i < N; i++) clean[i] = rawArr[i];
-        if (N < 12) return clean;
-
-        // Dùng bán kính nhỏ đồng bộ với màn hình dao động ký chính để u(t) bám sát 100% đường sóng thực
-        const radius = Math.max(2, Math.min(4, Math.round(N / 180)));
-
-        // Lọc trung bình trượt đối xứng 2 lượt với ngoại suy tuyến tính tại biên (không làm méo 2 đầu khung hình)
-        let bufA = new Float32Array(clean);
-        let bufB = new Float32Array(N);
-        for (let pass = 0; pass < 2; pass++) {
-            for (let i = 0; i < N; i++) {
-                let sum = 0;
-                let cnt = 0;
-                const jStart = i - radius;
-                const jEnd = i + radius;
-                for (let j = jStart; j <= jEnd; j++) {
-                    let val;
-                    if (j < 0) {
-                        const mirror = Math.min(N - 1, -j);
-                        val = 2.0 * bufA[0] - bufA[mirror];
-                    } else if (j >= N) {
-                        const mirror = Math.max(0, 2 * N - 2 - j);
-                        val = 2.0 * bufA[N - 1] - bufA[mirror];
-                    } else {
-                        val = bufA[j];
-                    }
-                    sum += val;
-                    cnt++;
-                }
-                bufB[i] = sum / cnt;
-            }
-            const tmp = bufA;
-            bufA = bufB;
-            bufB = tmp;
+        if (N < 12 || !(fHz > 0) || !(fs > 0)) {
+            for (let i = 0; i < N; i++) clean[i] = rawArr[i];
+            return clean;
         }
 
+        const w = 2.0 * Math.PI * fHz;
+        const dt0 = 1.0 / fs;
+        const periodSamples = Math.round(fs / fHz);
+
+        let mean = 0;
+        for (let i = 0; i < N; i++) mean += rawArr[i];
+        mean /= N;
+
+        if (periodSamples >= 6 && N >= periodSamples + 4) {
+            const re = new Float64Array(N);
+            const im = new Float64Array(N);
+            for (let i = 0; i < N; i++) {
+                const x = rawArr[i] - mean;
+                const ang = w * i * dt0;
+                re[i] = x * Math.cos(ang);
+                im[i] = x * Math.sin(ang);
+            }
+
+            // Trượt trung bình đúng 1 chu kỳ T (2 lượt) để đặt điểm triệt tiêu tại mọi họa âm k >= 2f và thành phần 2ω liên hợp
+            const boxcarPeriod = (src, winLen) => {
+                const out = new Float64Array(N);
+                const pref = new Float64Array(N + 1);
+                for (let i = 0; i < N; i++) pref[i + 1] = pref[i] + src[i];
+                const halfL = Math.floor(winLen / 2);
+                for (let i = 0; i < N; i++) {
+                    let s = i - halfL;
+                    let e = s + winLen;
+                    if (s < 0) { s = 0; e = winLen; }
+                    if (e > N) { e = N; s = N - winLen; }
+                    out[i] = (pref[e] - pref[s]) / winLen;
+                }
+                return out;
+            };
+
+            const cAvg = boxcarPeriod(boxcarPeriod(re, periodSamples), periodSamples);
+            const sAvg = boxcarPeriod(boxcarPeriod(im, periodSamples), periodSamples);
+            for (let i = 0; i < N; i++) {
+                const ang = w * i * dt0;
+                clean[i] = mean + 2.0 * (cAvg[i] * Math.cos(ang) + sAvg[i] * Math.sin(ang));
+            }
+            return clean;
+        }
+
+        // Trường hợp phóng to (< 1 chu kỳ trên màn hình): khớp bình phương tối thiểu [1, cos(ωt), sin(ωt)]
+        let s12 = 0, s13 = 0, s22 = 0, s23 = 0, s33 = 0;
+        let b1 = 0, b2 = 0, b3 = 0;
         for (let i = 0; i < N; i++) {
-            clean[i] = bufA[i];
+            const c = Math.cos(w * i * dt0);
+            const s = Math.sin(w * i * dt0);
+            const y = rawArr[i];
+            s12 += c; s13 += s; s22 += c * c; s23 += c * s; s33 += s * s;
+            b1 += y; b2 += y * c; b3 += y * s;
+        }
+        const A = [[N, s12, s13], [s12, s22, s23], [s13, s23, s33]];
+        const B = [b1, b2, b3];
+        for (let col = 0; col < 3; col++) {
+            let piv = col;
+            for (let r = col + 1; r < 3; r++) {
+                if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+            }
+            [A[col], A[piv]] = [A[piv], A[col]];
+            [B[col], B[piv]] = [B[piv], B[col]];
+            if (Math.abs(A[col][col]) < 1e-12) continue;
+            for (let r = col + 1; r < 3; r++) {
+                const f = A[r][col] / A[col][col];
+                for (let k = col; k < 3; k++) A[r][k] -= f * A[col][k];
+                B[r] -= f * B[col];
+            }
+        }
+        const X = [0, 0, 0];
+        for (let r = 2; r >= 0; r--) {
+            let sum = B[r];
+            for (let k = r + 1; k < 3; k++) sum -= A[r][k] * X[k];
+            X[r] = Math.abs(A[r][r]) > 1e-12 ? sum / A[r][r] : 0;
+        }
+        for (let i = 0; i < N; i++) {
+            const ang = w * i * dt0;
+            clean[i] = X[0] + X[1] * Math.cos(ang) + X[2] * Math.sin(ang);
         }
         return clean;
     }
 
-    // Tính đạo hàm bậc 1 bằng sai phân trung tâm bậc 4, triệt tiêu xung nhọn tại 2 biên
+    // Tính đạo hàm bậc 1 bằng sai phân bậc 4 (trung tâm ở vùng lõi, tiến/lùi bậc 4 tại 2 biên)
     function computeCentralDerivative4th(arr, dt) {
         const N = arr.length;
         const deriv = new Float32Array(N);
@@ -936,11 +983,10 @@ async function checkAppVersion() {
         for (let i = 2; i < N - 2; i++) {
             deriv[i] = (-arr[i + 2] + 8.0 * arr[i + 1] - 8.0 * arr[i - 1] + arr[i - 2]) * inv12Dt;
         }
-        // Ngoại suy bậc 2 mượt tại 2 mẫu biên đầu/cuối để không sinh xung nhọn
-        deriv[1] = 2.0 * deriv[2] - deriv[3];
-        deriv[0] = 2.0 * deriv[1] - deriv[2];
-        deriv[N - 2] = 2.0 * deriv[N - 3] - deriv[N - 4];
-        deriv[N - 1] = 2.0 * deriv[N - 2] - deriv[N - 3];
+        deriv[0] = (-25.0 * arr[0] + 48.0 * arr[1] - 36.0 * arr[2] + 16.0 * arr[3] - 3.0 * arr[4]) * inv12Dt;
+        deriv[1] = (-3.0 * arr[0] - 10.0 * arr[1] + 18.0 * arr[2] - 6.0 * arr[3] + arr[4]) * inv12Dt;
+        deriv[N - 2] = (3.0 * arr[N - 1] + 10.0 * arr[N - 2] - 18.0 * arr[N - 3] + 6.0 * arr[N - 4] - arr[N - 5]) * inv12Dt;
+        deriv[N - 1] = (25.0 * arr[N - 1] - 48.0 * arr[N - 2] + 36.0 * arr[N - 3] - 16.0 * arr[N - 4] + 3.0 * arr[N - 5]) * inv12Dt;
         return deriv;
     }
 
@@ -978,10 +1024,12 @@ async function checkAppVersion() {
         // Xác định tần số f, ω trước để thiết lập tần số cắt bộ lọc thông thấp pha không
         let fHz = computeFrozenAutoFrequency();
         if (!fHz || fHz <= 0) fHz = 440;
+        const localF = (N >= 256 && typeof autoCorrelate === 'function') ? autoCorrelate(rawSlice, sampleRate) : 0;
+        const fFilter = (localF > 20 && isFinite(localF)) ? localF : fHz;
         const omega = 2 * Math.PI * fHz;
 
-        // Lọc thông thấp pha không để loại bỏ nhiễu cao tần & họa âm bậc cao trước khi lấy đạo hàm
-        const uArr = zeroPhaseSmoothSignal(rawSlice, fHz, sampleRate);
+        // Lọc trích xuất dao động điều hòa cơ bản pha không để loại bỏ nhiễu & họa âm bậc cao trước khi lấy đạo hàm
+        const uArr = zeroPhaseSmoothSignal(rawSlice, fFilter, sampleRate);
 
         // Tính đạo hàm bậc 1: v(t) = du/dt và đạo hàm bậc 2: a(t) = d²u/dt² bằng sai phân bậc 4
         const dt = 1.0 / sampleRate;
@@ -1017,8 +1065,10 @@ async function checkAppVersion() {
                 const Nb = rawB.length;
                 let fHzB = (typeof computeFrozenChannelFrequency === 'function') ? computeFrozenChannelFrequency('B') : 0;
                 if (!fHzB || fHzB <= 0) fHzB = fHz;
+                const localFB = (Nb >= 256 && typeof autoCorrelate === 'function') ? autoCorrelate(rawB, sampleRate) : 0;
+                const fFilterB = (localFB > 20 && isFinite(localFB)) ? localFB : fHzB;
                 const omegaB = 2 * Math.PI * fHzB;
-                const uArrB = zeroPhaseSmoothSignal(rawB, fHzB, sampleRate);
+                const uArrB = zeroPhaseSmoothSignal(rawB, fFilterB, sampleRate);
                 const vArrB = computeCentralDerivative4th(uArrB, dt);
                 const aArrB = computeCentralDerivative4th(vArrB, dt);
                 const marginB = Math.min(Math.floor(Nb * 0.03), Math.max(2, Math.floor(sampleRate / (4 * fHzB))));
@@ -1775,18 +1825,20 @@ async function checkAppVersion() {
             return;
         }
 
+        const measuredT_ms = res.T_ms > 0 ? Number(res.T_ms.toFixed(2)) : 0;
+        const measuredF_Hz = measuredT_ms > 0 ? (1000.0 / measuredT_ms) : 0;
         const autoFreq = computeFrozenAutoFrequency();
         const autoT_ms = autoFreq > 0 ? (1000.0 / autoFreq) : 0;
-        const relErrorPct = (autoFreq > 0) ? (Math.abs(res.f_Hz - autoFreq) / autoFreq) * 100.0 : null;
+        const relErrorPct = (autoFreq > 0 && measuredF_Hz > 0) ? (Math.abs(measuredF_Hz - autoFreq) / autoFreq) * 100.0 : null;
 
-        const rawCycles = (typeof res.nCycles === 'number' && res.nCycles > 0) ? res.nCycles : (res.T_ms > 0 ? res.dt_ms / res.T_ms : 0);
+        const rawCycles = (typeof res.nCycles === 'number' && res.nCycles > 0) ? res.nCycles : (measuredT_ms > 0 ? res.dt_ms / measuredT_ms : 0);
         const roundedCycles = rawCycles > 0 ? Math.round(rawCycles * 100) / 100 : 0;
         const cycleDisp = roundedCycles > 0 ? (Number.isInteger(roundedCycles) ? String(roundedCycles) : roundedCycles.toFixed(2)) : '--';
 
         let summaryHtml = `Đo 2 điểm: <span class="info-badge">Δt = ${res.dt_ms.toFixed(2)} ms</span> | ` +
             `<span class="info-badge">Số chu kì N = ${cycleDisp}</span> | ` +
-            `<span class="info-badge">T = ${res.T_ms.toFixed(2)} ms</span> | ` +
-            `<span class="info-badge">f = ${res.f_Hz.toFixed(1)} Hz</span> | ` +
+            `<span class="info-badge">T = ${measuredT_ms.toFixed(2)} ms</span> | ` +
+            `<span class="info-badge">f = ${measuredF_Hz.toFixed(1)} Hz</span> | ` +
             `<span class="info-badge">Δφ = ${res.deltaPhiDeg.toFixed(1)}°</span>`;
         if (autoFreq > 0) {
             summaryHtml += ` &nbsp;⇔&nbsp; Tự động: <span class="channel-tag-a">f<sub>auto</sub> = ${autoFreq.toFixed(1)} Hz</span> (Sai lệch: <b>${relErrorPct.toFixed(2)}%</b>)`;
@@ -1804,8 +1856,8 @@ async function checkAppVersion() {
                     <div>• Khoảng thời gian Δt: <span class="ma-val-manual">${res.dt_ms.toFixed(2)} ms</span></div>
                     <div>• Số chu kì đo (N): <span class="ma-val-manual">${cycleDisp !== '--' ? cycleDisp + ' chu kì' : '--'}</span></div>
                     <div>• Độ lệch pha Δφ: <span class="ma-val-manual">${res.deltaPhiRad.toFixed(2)} rad (${res.deltaPhiDeg.toFixed(1)}°)</span></div>
-                    <div>• Chu kỳ đo 2 điểm (T): <span class="ma-val-manual">${res.T_ms.toFixed(2)} ms</span></div>
-                    <div>• Tần số đo 2 điểm (f): <span class="ma-val-manual">${res.f_Hz.toFixed(2)} Hz</span></div>
+                    <div>• Chu kỳ đo 2 điểm (T): <span class="ma-val-manual">${measuredT_ms.toFixed(2)} ms</span></div>
+                    <div>• Tần số đo 2 điểm (f): <span class="ma-val-manual">${measuredF_Hz.toFixed(2)} Hz</span></div>
                     <div>• Tần số tự động (f<sub>auto</sub>): <span class="ma-val-auto">${autoFreq > 0 ? autoFreq.toFixed(2) + 'Hz' : '--'}</span></div>
                 </div>
                 <div style="margin-top:6px; padding-top:5px; border-top:1px dashed rgba(255,255,255,0.18); font-size:11.5px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
@@ -1930,10 +1982,10 @@ async function checkAppVersion() {
 
         const hasAllFourPoints = (countA >= 2 && countB >= 2 && resA && resB);
 
-        const dispFA = resA ? resA.f_Hz : autoFA;
-        const dispFB = resB ? resB.f_Hz : autoFB;
-        const dispTA_ms = resA ? resA.T_ms : autoTA_ms;
-        const dispTB_ms = resB ? resB.T_ms : autoTB_ms;
+        const dispTA_ms = resA ? Number(resA.T_ms.toFixed(2)) : autoTA_ms;
+        const dispTB_ms = resB ? Number(resB.T_ms.toFixed(2)) : autoTB_ms;
+        const dispFA = resA ? (dispTA_ms > 0 ? 1000.0 / dispTA_ms : 0) : autoFA;
+        const dispFB = resB ? (dispTB_ms > 0 ? 1000.0 / dispTB_ms : 0) : autoFB;
 
         drawFrame();
 
@@ -2771,11 +2823,48 @@ async function checkAppVersion() {
                 finalSourceNode = cfg.channelGain;
             }
             cfg.filterHP = audioCtx.createBiquadFilter(); cfg.filterHP.frequency.value = 45; cfg.filterHP.type = 'highpass';
+            cfg.filterNotch50 = audioCtx.createBiquadFilter(); cfg.filterNotch50.frequency.value = 50; cfg.filterNotch50.type = 'notch'; cfg.filterNotch50.Q.value = 5;
+            cfg.filterNotch60 = audioCtx.createBiquadFilter(); cfg.filterNotch60.frequency.value = 60; cfg.filterNotch60.type = 'notch'; cfg.filterNotch60.Q.value = 5;
             cfg.filterLP = audioCtx.createBiquadFilter(); cfg.filterLP.frequency.value = 3000; cfg.filterLP.type = 'lowpass';
+
+            let gateGain = 0.0;
+            let gateHoldSamples = 0;
+            const GATE_OPEN_RMS = 0.008;
+            const GATE_OPEN_PEAK = 0.022;
+            const GATE_HOLD_SAMPLES = Math.round(0.12 * (sampleRate || 48000));
+            const GATE_ATTACK_ALPHA = 0.02;
+            const GATE_RELEASE_ALPHA = 0.0025;
+
             const handleAudioSamples = (inputChunk) => {
                 if (!isPaused && cfg.active && (!isTwoSourceModalOpen || !isTsPaused)) {
                     let len = cfg.data.length, currentIdx = cfg.index;
-                    for (let i = 0; i < inputChunk.length; i++) { cfg.data[(currentIdx + i) % len] = inputChunk[i]; }
+                    const useNoiseGate = !(typeof getDisplayMode === 'function' && getDisplayMode() === 'dbMeter');
+                    if (useNoiseGate && inputChunk.length > 0) {
+                        let sumSq = 0, chunkPeak = 0;
+                        for (let i = 0; i < inputChunk.length; i++) {
+                            const s = inputChunk[i];
+                            sumSq += s * s;
+                            const av = s < 0 ? -s : s;
+                            if (av > chunkPeak) chunkPeak = av;
+                        }
+                        const chunkRms = Math.sqrt(sumSq / inputChunk.length);
+                        let targetGain = 0.0;
+                        if (chunkRms >= GATE_OPEN_RMS || chunkPeak >= GATE_OPEN_PEAK) {
+                            gateHoldSamples = GATE_HOLD_SAMPLES;
+                            targetGain = 1.0;
+                        } else if (gateHoldSamples > 0) {
+                            gateHoldSamples = Math.max(0, gateHoldSamples - inputChunk.length);
+                            targetGain = 1.0;
+                        }
+                        const alpha = (targetGain > gateGain) ? GATE_ATTACK_ALPHA : GATE_RELEASE_ALPHA;
+                        for (let i = 0; i < inputChunk.length; i++) {
+                            gateGain += (targetGain - gateGain) * alpha;
+                            if (targetGain === 0.0 && gateGain < 1e-4) gateGain = 0.0;
+                            cfg.data[(currentIdx + i) % len] = (gateGain === 0.0) ? 0.0 : (inputChunk[i] * gateGain);
+                        }
+                    } else {
+                        for (let i = 0; i < inputChunk.length; i++) { cfg.data[(currentIdx + i) % len] = inputChunk[i]; }
+                    }
                     cfg.index += inputChunk.length;
                 }
             };
@@ -2787,7 +2876,7 @@ async function checkAppVersion() {
                 cfg.workletNode.onaudioprocess = (event) => handleAudioSamples(event.inputBuffer.getChannelData(0));
             }
             cfg.dummy = audioCtx.createGain(); cfg.dummy.gain.value = 0;
-            finalSourceNode.connect(cfg.filterHP); cfg.filterHP.connect(cfg.filterLP); cfg.filterLP.connect(cfg.workletNode); cfg.workletNode.connect(cfg.dummy); cfg.dummy.connect(audioCtx.destination);
+            finalSourceNode.connect(cfg.filterHP); cfg.filterHP.connect(cfg.filterNotch50); cfg.filterNotch50.connect(cfg.filterNotch60); cfg.filterNotch60.connect(cfg.filterLP); cfg.filterLP.connect(cfg.workletNode); cfg.workletNode.connect(cfg.dummy); cfg.dummy.connect(audioCtx.destination);
             cfg.active = true;
             if (micSelectA.options.length <= 1) await populateMics();
             updateUIState();
@@ -5315,20 +5404,28 @@ async function checkAppVersion() {
         s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_, expr) => '$$' + expr.trim() + '$$');
         s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_, expr) => '$' + expr.trim() + '$');
 
+        // Bảo vệ tạm khối công thức Toán/Vật lý trước khi chuyển Markdown để **bold ($f_p$):** không bị tách vỡ
+        const mathStore = [];
+        s = s.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g, (m) => {
+            const idx = mathStore.length;
+            mathStore.push(m);
+            return `@@FOXMATH${idx}@@`;
+        });
+
         // Chuẩn hóa tiêu đề Markdown (#, ##, ###)
         s = s.replace(/^(#{1,6})\s+(.+)$/gm, (_, hashes, title) => '**' + title.trim() + '**');
 
         // Chuẩn hóa gạch đầu dòng
         s = s.replace(/^([ \t]*)[-*][ \t]+/gm, '$1• ');
 
-        // Chuyển **bold** và *italic* bên ngoài khối công thức Toán/Vật lý
-        const parts = s.split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g);
-        s = parts.map((seg, idx) => {
-            if (idx % 2 === 1) return seg;
-            return seg
-                .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
-                .replace(/(^|[^\w*])\*([^\s*][^*\n]*?[^\s*])\*(?![\w*])/g, '$1<i>$2</i>');
-        }).join('');
+        // Chuyển **bold** và *italic* (kể cả khi chứa công thức bên trong)
+        s = s
+            .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
+            .replace(/(^|[^\w*])\*([^\s*][^*\n]*?[^\s*])\*(?![\w*])/g, '$1<i>$2</i>');
+
+        for (let i = 0; i < mathStore.length; i++) {
+            s = s.split(`@@FOXMATH${i}@@`).join(mathStore[i]);
+        }
 
         s = s.replace(/\n{3,}/g, '\n\n');
         return s.trim();
@@ -5443,19 +5540,37 @@ async function checkAppVersion() {
 
     function toggleFoxRole() {
         const btn = document.getElementById('foxRoleToggleBtn');
+        if (!btn) return;
         if (currentFoxRole === 'student') {
             currentFoxRole = 'teacher';
             btn.innerHTML = "GV";
+            btn.title = "Đang ở chế độ Giáo viên (GV) — Bấm để chuyển sang chế độ Học sinh (HS)";
             btn.style.borderColor = "#f97316";
             btn.style.color = "#ff7849";
-            addChatMessage('bot', "Đã chuyển sang <b>Chế độ Giáo viên</b>: AI sẽ cung cấp gợi ý sư phạm chuyên sâu, chuẩn kiến thức SGK vật lý và lưu ý an toàn phòng thí nghiệm.");
+            addChatMessage('bot', "Đã chuyển sang <b>Chế độ Giáo viên (GV)</b>: AI sẽ trả lời chuyên sâu và chi tiết hơn về bản chất vật lý, thiết lập công thức, phân tích sai số và gợi ý sư phạm.");
         } else {
             currentFoxRole = 'student';
             btn.innerHTML = "HS";
+            btn.title = "Đang ở chế độ Học sinh (HS) — Bấm để chuyển sang chế độ Giáo viên (GV)";
             btn.style.borderColor = "#475569";
             btn.style.color = "#38bdf8";
-            addChatMessage('bot', "Đã chuyển sang <b>Chế độ Học sinh</b>: AI sẽ đóng vai trò gia sư gợi ý, hướng dẫn tư duy từng bước.");
+            addChatMessage('bot', "Đã chuyển sang <b>Chế độ Học sinh (HS)</b>: AI sẽ giải thích ngắn gọn, dễ hiểu, bám sát trọng tâm kiến thức và hướng dẫn từng bước cho học sinh.");
         }
+    }
+
+    function getFoxRolePromptPrefix(role) {
+        if (role === 'teacher') {
+            return "[CHẾ ĐỘ GIÁO VIÊN - TRẢ LỜI CHUYÊN SÂU & CHI TIẾT]\n" +
+                "Đối tượng nhận câu trả lời là GIÁO VIÊN VẬT LÝ. Hãy trả lời chuyên sâu, đầy đủ và chi tiết hơn hẳn chế độ học sinh: " +
+                "(1) phân tích sâu bản chất vật lý và cơ chế hiện tượng; " +
+                "(2) trình bày rõ các bước thiết lập/biến đổi công thức toán – vật lý, điều kiện áp dụng và giới hạn mô hình; " +
+                "(3) chỉ ra các nguồn sai số/nhiễu thực nghiệm và những nhầm lẫn học sinh hay mắc phải; " +
+                "(4) bổ sung gợi ý sư phạm hoặc lưu ý giảng dạy/an toàn phòng thí nghiệm khi phù hợp.\n\n";
+        }
+        return "[CHẾ ĐỘ HỌC SINH - DỄ HIỂU & TRỌNG TÂM]\n" +
+            "Đối tượng nhận câu trả lời là HỌC SINH PHỔ THÔNG. Hãy trả lời đúng trọng tâm, ngắn gọn, dễ hiểu và vừa sức: " +
+            "nêu khái niệm cốt lõi, công thức cơ bản kèm ý nghĩa đại lượng/đơn vị, các bước áp dụng hoặc ví dụ ngắn gọn dễ nhớ; " +
+            "tránh suy diễn toán học hàn lâm quá dài.\n\n";
     }
 
     let pendingQuickPrompt = false;
@@ -6564,6 +6679,13 @@ async function checkAppVersion() {
                     }
                     return data;
                 }
+                if (attempt < maxRetries) {
+                    const statusText = document.getElementById('foxStatusText');
+                    if (statusText) statusText.innerText = "Đang phân tích...";
+                    await new Promise(r => setTimeout(r, 400));
+                    continue;
+                }
+                throw new Error('HTTP ' + response.status);
             } catch (err) {
                 clearTimeout(timerId);
                 if (attempt < maxRetries) {
@@ -6634,9 +6756,13 @@ async function checkAppVersion() {
         if (rawFinish.includes('MAX_TOKENS') || rawFinish.includes('LENGTH') || (resultObj && resultObj.isTruncated === true)) {
             return true;
         }
-        const clean = String(currentText)
-            .replace(/\$\$[\s\S]*?\$\$/g, 'MATH ')
-            .replace(/\$[^$\n]+?\$/g, 'MATH ')
+        const trimmedRaw = String(currentText).trim();
+        if (/(\$\$|\$)[ \t]*$/.test(trimmedRaw)) {
+            return false;
+        }
+        const clean = trimmedRaw
+            .replace(/\$\$[\s\S]*?\$\$/g, 'MATH.')
+            .replace(/\$[^$\n]+?\$/g, 'MATH')
             .replace(/<[^>]+>/g, ' ')
             .trim();
         if (!clean) return false;
@@ -6741,11 +6867,12 @@ async function checkAppVersion() {
                 "- Ảnh đính kèm chính là hình ảnh đã tải lên ở lượt trước trong cuộc hội thoại này. Hãy đối chiếu trực tiếp với hình ảnh và các phân tích trước đó để trả lời sâu, chính xác và nhất quán.\n" +
                 "- Câu hỏi tiếp theo của người dùng: " + text;
         } else if (!isLabQuery) {
-            promptMessage += "\n(Lưu ý: Đây là câu hỏi lý thuyết tổng quát, giải thích công thức chuẩn SGK, KHÔNG áp dụng hoặc gán số liệu đo của thiết bị vào câu trả lời).";
+            promptMessage += "\n(Lưu ý: Đây là câu hỏi lý thuyết tổng quát, KHÔNG áp dụng hoặc gán số liệu đo của thiết bị vào câu trả lời).";
         } else if (scanReportToSend) {
             promptMessage += "\n\n" + scanReportToSend;
         }
 
+        promptMessage = getFoxRolePromptPrefix(currentFoxRole) + promptMessage;
         const recentHistory = foxChatHistory.slice(-12);
 
         try {

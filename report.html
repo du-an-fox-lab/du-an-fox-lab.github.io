@@ -3386,7 +3386,7 @@
 
             const N = normalizeCycleCount(row.soChuKi, 1);
             const dt = Number(row.deltaT_ms) || 0;
-            const T = dt > 0 ? dt / N : 0;
+            const T = dt > 0 ? Number((dt / N).toFixed(2)) : 0;
             const f = T > 0 ? 1000 / T : 0;
             const isChB = dualSourceMode && row.kenh && /b|2/i.test(row.kenh);
 
@@ -3445,7 +3445,7 @@
                 const N = normalizeCycleCount(row.soChuKi, 1);
                 const nDisp = formatCycleDisplay(N);
                 const dt = Number(row.deltaT_ms) || 0;
-                const T = dt > 0 ? dt / N : 0;
+                const T = dt > 0 ? Number((dt / N).toFixed(2)) : 0;
                 const f = T > 0 ? 1000 / T : 0;
                 const chSuffix = (dualSourceMode && row.kenh) ? ` – ${row.kenh}` : "";
 
@@ -3482,12 +3482,12 @@
 
             const nA = normalizeCycleCount(pair.a.soChuKi, 1);
             const dtA = Number(pair.a.deltaT_ms) || 0;
-            const tA = dtA > 0 ? dtA / nA : 0;
+            const tA = dtA > 0 ? Number((dtA / nA).toFixed(2)) : 0;
             const fA = tA > 0 ? 1000 / tA : 0;
 
             const nB = normalizeCycleCount(pair.b.soChuKi, 1);
             const dtB = Number(pair.b.deltaT_ms) || 0;
-            const tB = dtB > 0 ? dtB / nB : 0;
+            const tB = dtB > 0 ? Number((dtB / nB).toFixed(2)) : 0;
             const fB = tB > 0 ? 1000 / tB : 0;
 
             const leftMargin = 42;
@@ -3547,12 +3547,12 @@
             oscRows2.forEach((pair, idx) => {
                 const nA = normalizeCycleCount(pair.a.soChuKi, 1);
                 const dtA = Number(pair.a.deltaT_ms) || 0;
-                const tA = dtA > 0 ? dtA / nA : 0;
+                const tA = dtA > 0 ? Number((dtA / nA).toFixed(2)) : 0;
                 const fA = tA > 0 ? 1000 / tA : 0;
 
                 const nB = normalizeCycleCount(pair.b.soChuKi, 1);
                 const dtB = Number(pair.b.deltaT_ms) || 0;
-                const tB = dtB > 0 ? dtB / nB : 0;
+                const tB = dtB > 0 ? Number((dtB / nB).toFixed(2)) : 0;
                 const fB = tB > 0 ? 1000 / tB : 0;
 
                 const hasDistinctImgs = Boolean(pair.a.imageBase64 && pair.b.imageBase64 && pair.a.imageBase64 !== pair.b.imageBase64);
@@ -4618,7 +4618,7 @@
                 const N = normalizeCycleCount(row.soChuKi, 1);
                 const nDisp = formatCycleDisplay(N);
                 const dt = Number(row.deltaT_ms) || 0;
-                const T = dt > 0 ? dt / N : 0;
+                const T = dt > 0 ? Number((dt / N).toFixed(2)) : 0;
                 const f = T > 0 ? 1000 / T : 0;
                 if (T > 0) listT.push(T);
                 if (f > 0) listF.push(f);
@@ -4700,13 +4700,13 @@
                 const nA = normalizeCycleCount(pair.a.soChuKi, 1);
                 const nADisp = formatCycleDisplay(nA);
                 const dtA = Number(pair.a.deltaT_ms) || 0;
-                const tA = dtA > 0 ? dtA / nA : 0;
+                const tA = dtA > 0 ? Number((dtA / nA).toFixed(2)) : 0;
                 const fA = tA > 0 ? 1000 / tA : 0;
 
                 const nB = normalizeCycleCount(pair.b.soChuKi, 1);
                 const nBDisp = formatCycleDisplay(nB);
                 const dtB = Number(pair.b.deltaT_ms) || 0;
-                const tB = dtB > 0 ? dtB / nB : 0;
+                const tB = dtB > 0 ? Number((dtB / nB).toFixed(2)) : 0;
                 const fB = tB > 0 ? 1000 / tB : 0;
 
                 if (tA > 0) listTA.push(tA);
@@ -5262,7 +5262,7 @@
                 const validT = [], validF = [];
                 oscRows1.forEach((r, i) => {
                     const N = normalizeCycleCount(r.soChuKi, 1);
-                    const T = r.deltaT_ms / N;
+                    const T = r.deltaT_ms > 0 ? Number((r.deltaT_ms / N).toFixed(2)) : 0;
                     const f = T > 0 ? 1000 / T : 0;
                     if (T > 0) validT.push(T);
                     if (f > 0) validF.push(f);
@@ -5277,11 +5277,11 @@
                 targetRows.push(["PHẦN I (I.4): ĐO CHU KÌ VÀ TẦN SỐ - 2 NGUỒN"], ["Lần đo", "Nguồn / Kênh", "Số chu kì N", "Δt (ms)", "Chu kì T (ms)", "Tần số f (Hz)", "Độ lệch Δf (Hz)"]);
                 oscRows2.forEach((p, i) => {
                     const nA = normalizeCycleCount(p.a.soChuKi, 1);
-                    const tA = p.a.deltaT_ms > 0 ? p.a.deltaT_ms / nA : 0;
+                    const tA = p.a.deltaT_ms > 0 ? Number((p.a.deltaT_ms / nA).toFixed(2)) : 0;
                     const fA = tA > 0 ? 1000 / tA : 0;
 
                     const nB = normalizeCycleCount(p.b.soChuKi, 1);
-                    const tB = p.b.deltaT_ms > 0 ? p.b.deltaT_ms / nB : 0;
+                    const tB = p.b.deltaT_ms > 0 ? Number((p.b.deltaT_ms / nB).toFixed(2)) : 0;
                     const fB = tB > 0 ? 1000 / tB : 0;
 
                     const diffStr = (fA > 0 && fB > 0) ? Math.abs(fA - fB).toFixed(1) : "—";

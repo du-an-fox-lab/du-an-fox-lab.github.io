@@ -988,6 +988,7 @@ canvas {
     flex: 1;
     padding: 12px;
     overflow-y: auto;
+    overflow-x: hidden;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -1106,7 +1107,9 @@ canvas {
     font-size: 12px;
     line-height: 1.5;
     word-wrap: break-word;
+    overflow-wrap: anywhere;
     max-width: 100%;
+    box-sizing: border-box;
 }
 
 .fox-msg-user .fox-msg-bubble {
@@ -1174,6 +1177,15 @@ canvas {
     font-size: 106% !important;
     outline: none !important;
     line-height: 0 !important;
+}
+
+#fox-chat-box .mjx-chtml,
+#fox-chat-box mjx-container {
+    line-height: normal !important;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    vertical-align: middle;
 }
 
 #fox-chat-box:not(.light-theme) .mjx-chtml {
