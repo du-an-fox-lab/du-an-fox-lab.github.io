@@ -2284,7 +2284,7 @@
                     if (!rawOsc || typeof rawOsc !== "object") return;
                     const oscImg = rawOsc.imageBase64 || rawOsc.anhBase64 || (idx === 0 ? data.anhDoThiBase64 : null) || null;
                     const dtVal = normalizeNumber(rawOsc.deltaT_ms, 0);
-                    const cyclesVal = Math.round(normalizeNumber(rawOsc.soChuKi, 0));
+                    const cyclesVal = normalizeCycleCount(rawOsc.soChuKi, 0);
                     const isDummyOsc = !oscImg && cyclesVal === 5 && Math.abs(dtVal - 11.36) < 0.005;
                     const hasRealOsc = Boolean(oscImg) || (dtVal > 0 && !isDummyOsc);
 
@@ -2295,7 +2295,7 @@
                         }
                         oscEntries.push({
                             kenh: kenhLabel,
-                            soChuKi: cyclesVal >= 1 ? cyclesVal : 1,
+                            soChuKi: cyclesVal > 0 ? cyclesVal : 1,
                             deltaT_ms: Math.max(0, dtVal),
                             imageBase64: oscImg
                         });
@@ -2306,7 +2306,7 @@
             const extraChB = data.channelB || data.kenhB;
             if (allowDualEntries && extraChB && typeof extraChB === "object" && oscEntries.length < 2) {
                 const dtB = normalizeNumber(extraChB.deltaT_ms, 0);
-                const cycB = Math.round(normalizeNumber(extraChB.soChuKi, 1));
+                const cycB = normalizeCycleCount(extraChB.soChuKi, 1);
                 const imgB = extraChB.imageBase64 || extraChB.anhBase64 || null;
                 if (dtB > 0 || imgB) {
                     if (oscEntries.length === 1 && !oscEntries[0].kenh) {
@@ -2314,7 +2314,7 @@
                     }
                     oscEntries.push({
                         kenh: "Kênh B",
-                        soChuKi: cycB >= 1 ? cycB : 1,
+                        soChuKi: cycB > 0 ? cycB : 1,
                         deltaT_ms: Math.max(0, dtB),
                         imageBase64: imgB
                     });
@@ -2718,6 +2718,16 @@
             return fallback;
         }
 
+        function normalizeCycleCount(val, fallback = 1) {
+            const n = normalizeNumber(val, fallback);
+            return n > 0 ? Math.round(n * 1000) / 1000 : fallback;
+        }
+
+        function formatCycleDisplay(n) {
+            const v = normalizeCycleCount(n, 1);
+            return Number.isInteger(v) ? String(v) : String(parseFloat(v.toFixed(3)));
+        }
+
         function applyHeaderAndMetaFields(data) {
             if (data.truong && byId("schoolName")) byId("schoolName").textContent = data.truong;
             if (data.toChuyenMon && byId("deptName")) byId("deptName").textContent = data.toChuyenMon;
@@ -2737,7 +2747,7 @@
         function normalizeSavedOscSingle(r, allowChannelTag = false) {
             return {
                 kenh: allowChannelTag ? normalizeChannelTag(r) : "",
-                soChuKi: Math.max(1, Math.round(normalizeNumber(r?.soChuKi, 1))),
+                soChuKi: normalizeCycleCount(r?.soChuKi, 1),
                 deltaT_ms: Math.max(0, normalizeNumber(r?.deltaT_ms, 0)),
                 imageBase64: r?.imageBase64 || r?.anhBase64 || null
             };
@@ -3374,7 +3384,7 @@
             ctx.lineTo(w, h / 2);
             ctx.stroke();
 
-            const N = Math.max(1, row.soChuKi || 1);
+            const N = normalizeCycleCount(row.soChuKi, 1);
             const dt = Number(row.deltaT_ms) || 0;
             const T = dt > 0 ? dt / N : 0;
             const f = T > 0 ? 1000 / T : 0;
@@ -3383,7 +3393,7 @@
             const leftMargin = 55;
             const rightMargin = w - 55;
             const spanPx = rightMargin - leftMargin;
-            const cyclesToShow = Math.min(N, 12);
+            const cyclesToShow = Math.max(0.25, Math.min(N, 12));
             const pxPerCycle = spanPx / cyclesToShow;
             const amp = h * 0.34;
 
@@ -3417,9 +3427,10 @@
             ctx.fillStyle = "#0f172a";
             ctx.font = "bold 11.5px Times New Roman";
             const chTag = (dualSourceMode && row.kenh) ? ` [${row.kenh}]` : "";
+            const nDisp = formatCycleDisplay(N);
             const label = dt > 0
-                ? `Lần ${idx + 1}${chTag}: N = ${N} chu kì | Δt = ${dt.toFixed(2)} ms | T = ${T.toFixed(2)} ms | f = ${f.toFixed(1)} Hz`
-                : `Lần ${idx + 1}${chTag}: N = ${N} chu kì (Nhập Δt ở bảng I.2 để hiển thị thông số)`;
+                ? `Lần ${idx + 1}${chTag}: N = ${nDisp} chu kì | Δt = ${dt.toFixed(2)} ms | T = ${T.toFixed(2)} ms | f = ${f.toFixed(1)} Hz`
+                : `Lần ${idx + 1}${chTag}: N = ${nDisp} chu kì (Nhập Δt ở bảng I.2 để hiển thị thông số)`;
             ctx.fillText(label, 14, h - 8);
         }
 
@@ -3431,7 +3442,8 @@
 
             oscRows1.forEach((row, idx) => {
                 const canvasId = `canvasOsc1_${idx}`;
-                const N = Math.max(1, row.soChuKi || 1);
+                const N = normalizeCycleCount(row.soChuKi, 1);
+                const nDisp = formatCycleDisplay(N);
                 const dt = Number(row.deltaT_ms) || 0;
                 const T = dt > 0 ? dt / N : 0;
                 const f = T > 0 ? 1000 / T : 0;
@@ -3441,7 +3453,7 @@
                 card.className = "graph-card";
                 card.innerHTML = `
  <div class="graph-card-header">
- <span class="graph-card-title-wrap"><span>Hình I.1.${idx + 1}. Đồ thị 1 nguồn – Lần đo ${idx + 1}${chSuffix} (N = ${N})</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
+ <span class="graph-card-title-wrap"><span>Hình I.1.${idx + 1}. Đồ thị 1 nguồn – Lần đo ${idx + 1}${chSuffix} (N = ${nDisp})</span>${renderGraphSourceBadgeHtml(Boolean(row.imageBase64))}</span>
  <button type="button" class="inline-btn inline-btn-img no-print" onclick="exportSingleCanvas('${canvasId}', 'Phan1_1Nguon_Lan${idx + 1}')">Tải hình</button>
  </div>
  <canvas id="${canvasId}" width="560" height="185"></canvas>
@@ -3468,12 +3480,12 @@
             ctx.lineTo(w, h / 2);
             ctx.stroke();
 
-            const nA = Math.max(1, pair.a.soChuKi || 1);
+            const nA = normalizeCycleCount(pair.a.soChuKi, 1);
             const dtA = Number(pair.a.deltaT_ms) || 0;
             const tA = dtA > 0 ? dtA / nA : 0;
             const fA = tA > 0 ? 1000 / tA : 0;
 
-            const nB = Math.max(1, pair.b.soChuKi || 1);
+            const nB = normalizeCycleCount(pair.b.soChuKi, 1);
             const dtB = Number(pair.b.deltaT_ms) || 0;
             const tB = dtB > 0 ? dtB / nB : 0;
             const fB = tB > 0 ? 1000 / tB : 0;
@@ -3533,12 +3545,12 @@
             grid.innerHTML = "";
 
             oscRows2.forEach((pair, idx) => {
-                const nA = Math.max(1, pair.a.soChuKi || 1);
+                const nA = normalizeCycleCount(pair.a.soChuKi, 1);
                 const dtA = Number(pair.a.deltaT_ms) || 0;
                 const tA = dtA > 0 ? dtA / nA : 0;
                 const fA = tA > 0 ? 1000 / tA : 0;
 
-                const nB = Math.max(1, pair.b.soChuKi || 1);
+                const nB = normalizeCycleCount(pair.b.soChuKi, 1);
                 const dtB = Number(pair.b.deltaT_ms) || 0;
                 const tB = dtB > 0 ? dtB / nB : 0;
                 const fB = tB > 0 ? 1000 / tB : 0;
@@ -4603,7 +4615,8 @@
             const listT = [], listF = [];
 
             oscRows1.forEach((row, idx) => {
-                const N = row.soChuKi >= 1 ? Math.round(row.soChuKi) : 1;
+                const N = normalizeCycleCount(row.soChuKi, 1);
+                const nDisp = formatCycleDisplay(N);
                 const dt = Number(row.deltaT_ms) || 0;
                 const T = dt > 0 ? dt / N : 0;
                 const f = T > 0 ? 1000 / T : 0;
@@ -4613,7 +4626,7 @@
                 const tr = document.createElement("tr");
                 tr.innerHTML = `
  <td><strong>Lần ${idx + 1}</strong>${renderChannelBadgeHtml(row.kenh)}</td>
- <td contenteditable="true" onblur="updateOsc1(${idx}, 'soChuKi', this.textContent, this)">${N}</td>
+ <td contenteditable="true" onblur="updateOsc1(${idx}, 'soChuKi', this.textContent, this)">${nDisp}</td>
  <td contenteditable="true" onblur="updateOsc1(${idx}, 'deltaT_ms', this.textContent, this)">${dt.toFixed(2)}</td>
  <td>${T > 0 ? T.toFixed(2) : "—"}</td>
  <td>${f > 0 ? f.toFixed(1) : "—"}</td>
@@ -4641,13 +4654,13 @@
         function updateOsc1(i, k, val, cellEl) {
             const prevVal = oscRows1[i]?.[k];
             const n = parseFloat(String(val || "").replace(",", ".").trim());
-            if (!isNaN(n) && n >= 0) {
-                oscRows1[i][k] = k === "soChuKi" ? Math.max(1, Math.round(n)) : n;
+            if (!isNaN(n) && (k === "soChuKi" ? n > 0 : n >= 0)) {
+                oscRows1[i][k] = k === "soChuKi" ? normalizeCycleCount(n, 1) : n;
             } else {
                 if (cellEl && prevVal !== undefined) {
-                    cellEl.textContent = k === "soChuKi" ? String(prevVal) : Number(prevVal).toFixed(2);
+                    cellEl.textContent = k === "soChuKi" ? formatCycleDisplay(prevVal) : Number(prevVal).toFixed(2);
                 }
-                showToast("Vui lòng nhập giá trị số hợp lệ (≥ 0)!");
+                showToast(k === "soChuKi" ? "Vui lòng nhập số chu kì > 0!" : "Vui lòng nhập giá trị số hợp lệ (≥ 0)!");
             }
             renderOscTable1();
             renderOscGraphs1();
@@ -4684,12 +4697,14 @@
             const listTA = [], listFA = [], listTB = [], listFB = [], listDiff = [];
 
             oscRows2.forEach((pair, idx) => {
-                const nA = pair.a.soChuKi >= 1 ? Math.round(pair.a.soChuKi) : 1;
+                const nA = normalizeCycleCount(pair.a.soChuKi, 1);
+                const nADisp = formatCycleDisplay(nA);
                 const dtA = Number(pair.a.deltaT_ms) || 0;
                 const tA = dtA > 0 ? dtA / nA : 0;
                 const fA = tA > 0 ? 1000 / tA : 0;
 
-                const nB = pair.b.soChuKi >= 1 ? Math.round(pair.b.soChuKi) : 1;
+                const nB = normalizeCycleCount(pair.b.soChuKi, 1);
+                const nBDisp = formatCycleDisplay(nB);
                 const dtB = Number(pair.b.deltaT_ms) || 0;
                 const tB = dtB > 0 ? dtB / nB : 0;
                 const fB = tB > 0 ? 1000 / tB : 0;
@@ -4707,7 +4722,7 @@
                 trA.innerHTML = `
  <td rowspan="2"><strong>Lần ${idx + 1}</strong></td>
  <td><span class="ch-badge ch-badge-a">Nguồn 1 (Kênh A)</span></td>
- <td contenteditable="true" onblur="updateOsc2(${idx}, 'a', 'soChuKi', this.textContent, this)">${nA}</td>
+ <td contenteditable="true" onblur="updateOsc2(${idx}, 'a', 'soChuKi', this.textContent, this)">${nADisp}</td>
  <td contenteditable="true" onblur="updateOsc2(${idx}, 'a', 'deltaT_ms', this.textContent, this)">${dtA.toFixed(2)}</td>
  <td>${tA > 0 ? tA.toFixed(2) : "—"}</td>
  <td>${fA > 0 ? fA.toFixed(1) : "—"}</td>
@@ -4719,7 +4734,7 @@
                 const trB = document.createElement("tr");
                 trB.innerHTML = `
  <td><span class="ch-badge ch-badge-b">Nguồn 2 (Kênh B)</span></td>
- <td contenteditable="true" onblur="updateOsc2(${idx}, 'b', 'soChuKi', this.textContent, this)">${nB}</td>
+ <td contenteditable="true" onblur="updateOsc2(${idx}, 'b', 'soChuKi', this.textContent, this)">${nBDisp}</td>
  <td contenteditable="true" onblur="updateOsc2(${idx}, 'b', 'deltaT_ms', this.textContent, this)">${dtB.toFixed(2)}</td>
  <td>${tB > 0 ? tB.toFixed(2) : "—"}</td>
  <td>${fB > 0 ? fB.toFixed(1) : "—"}</td>
@@ -4752,13 +4767,13 @@
         function updateOsc2(i, chKey, field, val, cellEl) {
             const prevVal = oscRows2[i]?.[chKey]?.[field];
             const n = parseFloat(String(val || "").replace(",", ".").trim());
-            if (!isNaN(n) && n >= 0) {
-                oscRows2[i][chKey][field] = field === "soChuKi" ? Math.max(1, Math.round(n)) : n;
+            if (!isNaN(n) && (field === "soChuKi" ? n > 0 : n >= 0)) {
+                oscRows2[i][chKey][field] = field === "soChuKi" ? normalizeCycleCount(n, 1) : n;
             } else {
                 if (cellEl && prevVal !== undefined) {
-                    cellEl.textContent = field === "soChuKi" ? String(prevVal) : Number(prevVal).toFixed(2);
+                    cellEl.textContent = field === "soChuKi" ? formatCycleDisplay(prevVal) : Number(prevVal).toFixed(2);
                 }
-                showToast("Vui lòng nhập giá trị số hợp lệ (≥ 0)!");
+                showToast(field === "soChuKi" ? "Vui lòng nhập số chu kì > 0!" : "Vui lòng nhập giá trị số hợp lệ (≥ 0)!");
             }
             renderOscTable2();
             renderOscGraphs2();
@@ -5246,12 +5261,12 @@
                 targetRows.push(["PHẦN I (I.2): ĐO CHU KÌ VÀ TẦN SỐ - 1 NGUỒN"], ["Lần đo", "Kênh", "Số chu kì N", "Δt (ms)", "Chu kì T (ms)", "Tần số f (Hz)"]);
                 const validT = [], validF = [];
                 oscRows1.forEach((r, i) => {
-                    const N = r.soChuKi >= 1 ? Math.round(r.soChuKi) : 1;
+                    const N = normalizeCycleCount(r.soChuKi, 1);
                     const T = r.deltaT_ms / N;
                     const f = T > 0 ? 1000 / T : 0;
                     if (T > 0) validT.push(T);
                     if (f > 0) validF.push(f);
-                    targetRows.push([`Lần ${i + 1}`, "1 nguồn", N, Number(r.deltaT_ms).toFixed(2), T > 0 ? T.toFixed(2) : "—", f > 0 ? f.toFixed(1) : "—"]);
+                    targetRows.push([`Lần ${i + 1}`, "1 nguồn", formatCycleDisplay(N), Number(r.deltaT_ms).toFixed(2), T > 0 ? T.toFixed(2) : "—", f > 0 ? f.toFixed(1) : "—"]);
                 });
                 if (validT.length > 0) {
                     const stT = calcStats(validT), stF = calcStats(validF);
@@ -5261,17 +5276,17 @@
             } else {
                 targetRows.push(["PHẦN I (I.4): ĐO CHU KÌ VÀ TẦN SỐ - 2 NGUỒN"], ["Lần đo", "Nguồn / Kênh", "Số chu kì N", "Δt (ms)", "Chu kì T (ms)", "Tần số f (Hz)", "Độ lệch Δf (Hz)"]);
                 oscRows2.forEach((p, i) => {
-                    const nA = p.a.soChuKi >= 1 ? Math.round(p.a.soChuKi) : 1;
+                    const nA = normalizeCycleCount(p.a.soChuKi, 1);
                     const tA = p.a.deltaT_ms > 0 ? p.a.deltaT_ms / nA : 0;
                     const fA = tA > 0 ? 1000 / tA : 0;
 
-                    const nB = p.b.soChuKi >= 1 ? Math.round(p.b.soChuKi) : 1;
+                    const nB = normalizeCycleCount(p.b.soChuKi, 1);
                     const tB = p.b.deltaT_ms > 0 ? p.b.deltaT_ms / nB : 0;
                     const fB = tB > 0 ? 1000 / tB : 0;
 
                     const diffStr = (fA > 0 && fB > 0) ? Math.abs(fA - fB).toFixed(1) : "—";
-                    targetRows.push([`Lần ${i + 1}`, "Nguồn 1 (Kênh A)", nA, Number(p.a.deltaT_ms).toFixed(2), tA > 0 ? tA.toFixed(2) : "—", fA > 0 ? fA.toFixed(1) : "—", diffStr]);
-                    targetRows.push([`Lần ${i + 1}`, "Nguồn 2 (Kênh B)", nB, Number(p.b.deltaT_ms).toFixed(2), tB > 0 ? tB.toFixed(2) : "—", fB > 0 ? fB.toFixed(1) : "—", ""]);
+                    targetRows.push([`Lần ${i + 1}`, "Nguồn 1 (Kênh A)", formatCycleDisplay(nA), Number(p.a.deltaT_ms).toFixed(2), tA > 0 ? tA.toFixed(2) : "—", fA > 0 ? fA.toFixed(1) : "—", diffStr]);
+                    targetRows.push([`Lần ${i + 1}`, "Nguồn 2 (Kênh B)", formatCycleDisplay(nB), Number(p.b.deltaT_ms).toFixed(2), tB > 0 ? tB.toFixed(2) : "—", fB > 0 ? fB.toFixed(1) : "—", ""]);
                 });
             }
         }

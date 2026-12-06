@@ -1661,6 +1661,7 @@ async function checkAppVersion() {
         const T_ms = T_seconds * 1000.0;
         const dt_ms = dtSeconds * 1000.0;
         const k = Math.floor(totalDeltaPhi / (2 * Math.PI));
+        const nCycles = totalDeltaPhi / (2 * Math.PI);
 
         return {
             T_ms,
@@ -1668,7 +1669,8 @@ async function checkAppVersion() {
             dt_ms,
             deltaPhiRad: totalDeltaPhi,
             deltaPhiDeg: (totalDeltaPhi * 180.0) / Math.PI,
-            kCycles: k
+            kCycles: k,
+            nCycles: nCycles
         };
     }
 
@@ -1777,7 +1779,11 @@ async function checkAppVersion() {
         const autoT_ms = autoFreq > 0 ? (1000.0 / autoFreq) : 0;
         const relErrorPct = (autoFreq > 0) ? (Math.abs(res.f_Hz - autoFreq) / autoFreq) * 100.0 : null;
 
+        const cycleVal = (typeof res.nCycles === 'number' && res.nCycles > 0) ? res.nCycles : (res.T_ms > 0 ? res.dt_ms / res.T_ms : 0);
+        const cycleDisp = cycleVal > 0 ? Number(cycleVal.toFixed(2)).toString() : '--';
+
         let summaryHtml = `Đo 2 điểm: <span class="info-badge">Δt = ${res.dt_ms.toFixed(2)} ms</span> | ` +
+            `<span class="info-badge">Số chu kì N = ${cycleDisp}</span> | ` +
             `<span class="info-badge">T = ${res.T_ms.toFixed(2)} ms</span> | ` +
             `<span class="info-badge">f = ${res.f_Hz.toFixed(1)} Hz</span> | ` +
             `<span class="info-badge">Δφ = ${res.deltaPhiDeg.toFixed(1)}°</span>`;
@@ -1795,6 +1801,7 @@ async function checkAppVersion() {
             hudBody.innerHTML = `
                 <div class="ma-grid">
                     <div>• Khoảng thời gian Δt: <span class="ma-val-manual">${res.dt_ms.toFixed(2)} ms</span></div>
+                    <div>• Số chu kì đo (N): <span class="ma-val-manual">${cycleVal > 0 ? cycleVal.toFixed(2) + ' chu kì' : '--'}</span></div>
                     <div>• Độ lệch pha Δφ: <span class="ma-val-manual">${res.deltaPhiRad.toFixed(2)} rad (${res.deltaPhiDeg.toFixed(1)}°)</span></div>
                     <div>• Chu kỳ đo 2 điểm (T): <span class="ma-val-manual">${res.T_ms.toFixed(2)} ms</span></div>
                     <div>• Tần số đo 2 điểm (f): <span class="ma-val-manual">${res.f_Hz.toFixed(2)} Hz</span></div>
@@ -1929,6 +1936,9 @@ async function checkAppVersion() {
 
         drawFrame();
 
+        const dispCyclesA = resA && resA.nCycles > 0 ? resA.nCycles.toFixed(2) : '--';
+        const dispCyclesB = resB && resB.nCycles > 0 ? resB.nCycles.toFixed(2) : '--';
+
         if (statusPrompt) {
             infoMessageText.innerHTML = statusPrompt;
             infoMessageText.style.color = "#7c3aed";
@@ -1942,8 +1952,8 @@ async function checkAppVersion() {
         } else {
             infoMessageText.innerHTML =
                 `Đã chọn đủ 4/4 điểm: ` +
-                `<span class="channel-tag-a">Kênh A: T<sub>A</sub>=${dispTA_ms > 0 ? dispTA_ms.toFixed(2) + 'ms' : '--'} (${dispFA > 0 ? dispFA.toFixed(1) + 'Hz' : '--'})</span> | ` +
-                `<span class="channel-tag-b">Kênh B: T<sub>B</sub>=${dispTB_ms > 0 ? dispTB_ms.toFixed(2) + 'ms' : '--'} (${dispFB > 0 ? dispFB.toFixed(1) + 'Hz' : '--'})</span>`;
+                `<span class="channel-tag-a">Kênh A: N<sub>A</sub>=${dispCyclesA}, T<sub>A</sub>=${dispTA_ms > 0 ? dispTA_ms.toFixed(2) + 'ms' : '--'} (${dispFA > 0 ? dispFA.toFixed(1) + 'Hz' : '--'})</span> | ` +
+                `<span class="channel-tag-b">Kênh B: N<sub>B</sub>=${dispCyclesB}, T<sub>B</sub>=${dispTB_ms > 0 ? dispTB_ms.toFixed(2) + 'ms' : '--'} (${dispFB > 0 ? dispFB.toFixed(1) + 'Hz' : '--'})</span>`;
             infoMessageText.style.color = "#0f172a";
         }
 
@@ -1957,9 +1967,9 @@ async function checkAppVersion() {
                 if (hudTitle) hudTitle.textContent = "KẾT QUẢ PHÂN TÍCH ĐIỂM 2 NGUỒN (XÁC ĐỊNH T, f)";
                 hudBody.innerHTML = `
                     <div class="ma-grid">
-                        <div>• Đồ thị 1 (P<sub>A1</sub>, P<sub>A2</sub>): Δt<sub>A</sub> = <span class="ma-val-manual">${resA ? resA.dt_ms.toFixed(2) + 'ms' : '--'}</span></div>
+                        <div>• Đồ thị 1 (P<sub>A1</sub>, P<sub>A2</sub>): Δt<sub>A</sub> = <span class="ma-val-manual">${resA ? resA.dt_ms.toFixed(2) + 'ms' : '--'}</span> <span style="color:#94a3b8;">(N<sub>A</sub> = ${dispCyclesA})</span></div>
                         <div>• Chu kỳ Đồ thị 1 (T<sub>A</sub>): <span class="ma-val-manual">${dispTA_ms > 0 ? dispTA_ms.toFixed(2) + 'ms' : '--'}</span> <span style="color:#94a3b8;">(f<sub>A</sub> = ${dispFA > 0 ? dispFA.toFixed(1) + 'Hz' : '--'})</span></div>
-                        <div>• Đồ thị 2 (P<sub>B1</sub>, P<sub>B2</sub>): Δt<sub>B</sub> = <span class="ma-val-auto">${resB ? resB.dt_ms.toFixed(2) + 'ms' : '--'}</span></div>
+                        <div>• Đồ thị 2 (P<sub>B1</sub>, P<sub>B2</sub>): Δt<sub>B</sub> = <span class="ma-val-auto">${resB ? resB.dt_ms.toFixed(2) + 'ms' : '--'}</span> <span style="color:#94a3b8;">(N<sub>B</sub> = ${dispCyclesB})</span></div>
                         <div>• Chu kỳ Đồ thị 2 (T<sub>B</sub>): <span class="ma-val-auto">${dispTB_ms > 0 ? dispTB_ms.toFixed(2) + 'ms' : '--'}</span> <span style="color:#94a3b8;">(f<sub>B</sub> = ${dispFB > 0 ? dispFB.toFixed(1) + 'Hz' : '--'})</span></div>
                     </div>
                     <div style="margin-top:6px; padding-top:5px; border-top:1px dashed rgba(255,255,255,0.18); font-size:11.5px; display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:6px;">
@@ -7429,7 +7439,8 @@ async function checkAppVersion() {
                 const winInfo = getVisibleChannelAWindow();
                 const res = winInfo ? calculateFromGraphClicks(manualPoints[0], manualPoints[1], winInfo) : null;
                 if (res && res.dt_ms > 0 && res.T_ms > 0) {
-                    const N = Math.max(1, Math.round(res.dt_ms / res.T_ms));
+                    const rawN = (typeof res.nCycles === "number" && res.nCycles > 0) ? res.nCycles : (res.dt_ms / res.T_ms);
+                    const N = Math.max(0.01, Number(rawN.toFixed(3)));
                     entry = { kenh: "", soChuKi: N, deltaT_ms: Number(res.dt_ms.toFixed(2)), imageBase64: snapImg };
                 }
             }
@@ -7467,7 +7478,8 @@ async function checkAppVersion() {
                     const winA = getVisibleChannelWindow("A");
                     const resA = winA ? calculateFromGraphClicks(twoSourcePoints.A[0], twoSourcePoints.A[1], winA, "A") : null;
                     if (resA && resA.dt_ms > 0 && resA.T_ms > 0) {
-                        const nA = Math.max(1, Math.round(resA.dt_ms / resA.T_ms));
+                        const rawNA = (typeof resA.nCycles === "number" && resA.nCycles > 0) ? resA.nCycles : (resA.dt_ms / resA.T_ms);
+                        const nA = Math.max(0.01, Number(rawNA.toFixed(3)));
                         entryA = { kenh: "Kênh A", soChuKi: nA, deltaT_ms: Number(resA.dt_ms.toFixed(2)), imageBase64: snapImg };
                     }
                 }
@@ -7476,7 +7488,8 @@ async function checkAppVersion() {
                     const winB = getVisibleChannelWindow("B");
                     const resB = winB ? calculateFromGraphClicks(twoSourcePoints.B[0], twoSourcePoints.B[1], winB, "B") : null;
                     if (resB && resB.dt_ms > 0 && resB.T_ms > 0) {
-                        const nB = Math.max(1, Math.round(resB.dt_ms / resB.T_ms));
+                        const rawNB = (typeof resB.nCycles === "number" && resB.nCycles > 0) ? resB.nCycles : (resB.dt_ms / resB.T_ms);
+                        const nB = Math.max(0.01, Number(rawNB.toFixed(3)));
                         entryB = { kenh: "Kênh B", soChuKi: nB, deltaT_ms: Number(resB.dt_ms.toFixed(2)), imageBase64: snapImg };
                     }
                 }
