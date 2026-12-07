@@ -1,4 +1,4 @@
-const CACHE_NAME = 'app-cache-v6.5.48';
+const CACHE_NAME = 'app-cache-v6.5.51';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -18,7 +18,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       await cache.addAll(CORE_ASSETS);
       await Promise.all(
-        OPTIONAL_ASSETS.map((asset) => cache.add(asset).catch(() => {}))
+        OPTIONAL_ASSETS.map((asset) => cache.add(asset).catch(() => { }))
       );
     })
   );

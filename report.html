@@ -935,6 +935,21 @@
 
             table.data-table {
                 min-width: 0 !important;
+                border-collapse: separate !important;
+                border-spacing: 0 !important;
+            }
+
+            table.data-table th,
+            table.data-table td {
+                border-top: 1px solid #0f172a !important;
+                border-bottom: 1px solid #0f172a !important;
+                border-right: 1px solid #0f172a !important;
+                border-left: 0 !important;
+            }
+
+            table.data-table th:first-child,
+            table.data-table td:first-child {
+                border-left: 1px solid #0f172a !important;
             }
 
             .a4-sheet {
@@ -963,6 +978,21 @@
 
         .exporting-pdf table.data-table {
             min-width: 0 !important;
+            border-collapse: separate !important;
+            border-spacing: 0 !important;
+        }
+
+        .exporting-pdf table.data-table th,
+        .exporting-pdf table.data-table td {
+            border-top: 1px solid #0f172a !important;
+            border-bottom: 1px solid #0f172a !important;
+            border-right: 1px solid #0f172a !important;
+            border-left: 0 !important;
+        }
+
+        .exporting-pdf table.data-table th:first-child,
+        .exporting-pdf table.data-table td:first-child {
+            border-left: 1px solid #0f172a !important;
         }
 
         .exporting-pdf [contenteditable="true"] {
@@ -5079,7 +5109,7 @@
                 image: { type: "jpeg", quality: 0.96 },
                 html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", scrollY: 0 },
                 jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-                pagebreak: { mode: ["css", "legacy"], before: ".page-break-part" }
+                pagebreak: { mode: ["avoid-all", "css", "legacy"], before: ".page-break-part", avoid: ["table.data-table tr", ".sub-title", ".chart-box", ".formula-box"] }
             };
 
             html2pdf().set(opt).from(sheet).save().then(() => {
@@ -5135,7 +5165,7 @@
                 image: { type: "jpeg", quality: 0.96 },
                 html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", scrollY: 0 },
                 jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-                pagebreak: { mode: ["css", "legacy"], before: ".page-break-part" }
+                pagebreak: { mode: ["avoid-all", "css", "legacy"], before: ".page-break-part", avoid: ["table.data-table tr", ".sub-title", ".chart-box", ".formula-box"] }
             };
 
             const restoreState = () => {
