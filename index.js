@@ -51,10 +51,16 @@ function restoreAudioAndLoopAfterOverlay() {
 }
 
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'hidden') {
+        if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
+    } else if (document.visibilityState === 'visible') {
         if (typeof checkFoxSessionExpiration === 'function' && checkFoxSessionExpiration()) return;
         restoreAudioAndLoopAfterOverlay();
     }
+});
+
+window.addEventListener('pagehide', () => {
+    if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
 });
 
 window.addEventListener('focus', () => {
@@ -72,7 +78,11 @@ document.addEventListener('pointerdown', () => {
         audioCtx.resume().catch(() => { });
     }
 }, { passive: true });
-window.addEventListener('beforeunload', () => { stopAudioChannel('A'); stopAudioChannel('B'); });
+window.addEventListener('beforeunload', () => {
+    if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
+    stopAudioChannel('A');
+    stopAudioChannel('B');
+});
 
 function toggleFullScreen() {
     let elem = document.documentElement;
@@ -419,6 +429,200 @@ function restoreAppState() {
     document.getElementById('cardChannelB').style.display = 'none'; updateToolbarButtonsVisibility();
 }
 
+const FOX_LIVE_SNAPSHOT_KEY = 'foxlab_live_measurement_snapshot_v1';
+const FOX_LIVE_SNAPSHOT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+function encodeFloatSliceToInt16B64(dataArr, curIdx, maxSamples = 4096) {
+    if (!dataArr || !dataArr.length || curIdx <= 0) return null;
+    const count = Math.min(maxSamples, curIdx, dataArr.length);
+    if (count < 32) return null;
+    const len = dataArr.length;
+    const int16 = new Int16Array(count);
+    for (let i = 0; i < count; i++) {
+        const srcIdx = ((curIdx - count + i) % len + len) % len;
+        const clamped = Math.max(-1, Math.min(1, dataArr[srcIdx] || 0));
+        int16[i] = Math.round(clamped * 32767);
+    }
+    const bytes = new Uint8Array(int16.buffer);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return { count, b64: btoa(bin) };
+}
+
+function decodeInt16B64ToFloat(enc) {
+    if (!enc || !enc.b64 || !enc.count) return null;
+    try {
+        const bin = atob(enc.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const int16 = new Int16Array(bytes.buffer);
+        const out = new Float32Array(int16.length);
+        for (let i = 0; i < int16.length; i++) out[i] = int16[i] / 32767;
+        return out;
+    } catch (e) {
+        return null;
+    }
+}
+
+function clearLiveMeasurementSnapshot() {
+    try { sessionStorage.removeItem(FOX_LIVE_SNAPSHOT_KEY); } catch (e) { }
+    try { localStorage.removeItem(FOX_LIVE_SNAPSHOT_KEY); } catch (e) { }
+}
+
+function saveLiveMeasurementSnapshot() {
+    try {
+        const hasWaveA = Boolean(channelConfig && channelConfig.A && channelConfig.A.data && channelConfig.A.index > 64);
+        const hasWaveB = Boolean(channelConfig && channelConfig.B && channelConfig.B.data && channelConfig.B.index > 64);
+        const hasDbA = Array.isArray(dbHistoryA) && dbHistoryA.length > 0;
+        const hasDbB = Array.isArray(dbHistoryB) && dbHistoryB.length > 0;
+        if (!hasWaveA && !hasWaveB && !hasDbA && !hasDbB) return;
+
+        let prevWaveA = null;
+        let prevWaveB = null;
+        if (!hasWaveA || !hasWaveB) {
+            try {
+                const prevRaw = sessionStorage.getItem(FOX_LIVE_SNAPSHOT_KEY) || localStorage.getItem(FOX_LIVE_SNAPSHOT_KEY);
+                if (prevRaw) {
+                    const prevSnap = JSON.parse(prevRaw);
+                    if (prevSnap && prevSnap.savedAt && (Date.now() - prevSnap.savedAt) <= FOX_LIVE_SNAPSHOT_MAX_AGE_MS) {
+                        prevWaveA = prevSnap.waveA || null;
+                        prevWaveB = prevSnap.waveB || null;
+                    }
+                }
+            } catch (e) { }
+        }
+
+        const snap = {
+            savedAt: Date.now(),
+            channelMode: channelModeSelect ? channelModeSelect.value : '1',
+            modeSelect: modeSelect ? modeSelect.value : 'auto',
+            displayMode: displayModeSelect ? displayModeSelect.value : 'oscilloscope',
+            speed: speedSelect ? speedSelect.value : 'fast',
+            sampleRate: sampleRate || 48000,
+            zoomY: (typeof currentZoomY === 'number') ? currentZoomY : 1.0,
+            totalTimeOnScreen: (typeof totalTimeOnScreen === 'number') ? totalTimeOnScreen : 0.02,
+            detectedFrequency: (typeof detectedFrequency === 'number') ? detectedFrequency : 0,
+            lockedFrequency: (typeof lockedFrequency === 'number') ? lockedFrequency : 0,
+            currentCalcFreqA: (typeof currentCalcFreqA === 'number') ? currentCalcFreqA : 0,
+            currentCalcFreqB: (typeof currentCalcFreqB === 'number') ? currentCalcFreqB : 0,
+            currentAmpA: (typeof currentAmpA !== 'undefined') ? currentAmpA : '0.00',
+            currentAmpB: (typeof currentAmpB !== 'undefined') ? currentAmpB : '0.00',
+            waveA: hasWaveA ? encodeFloatSliceToInt16B64(channelConfig.A.data, channelConfig.A.index, 4096) : prevWaveA,
+            waveB: hasWaveB ? encodeFloatSliceToInt16B64(channelConfig.B.data, channelConfig.B.index, 4096) : prevWaveB,
+            dbHistoryA: hasDbA ? dbHistoryA.slice(-400) : [],
+            dbHistoryB: hasDbB ? dbHistoryB.slice(-400) : []
+        };
+        const raw = JSON.stringify(snap);
+        try { sessionStorage.setItem(FOX_LIVE_SNAPSHOT_KEY, raw); } catch (e) { }
+        try { localStorage.setItem(FOX_LIVE_SNAPSHOT_KEY, raw); } catch (e) { }
+    } catch (e) { }
+}
+
+function restoreLiveMeasurementSnapshot() {
+    try {
+        let raw = null;
+        try { raw = sessionStorage.getItem(FOX_LIVE_SNAPSHOT_KEY); } catch (e) { }
+        if (!raw) {
+            try { raw = localStorage.getItem(FOX_LIVE_SNAPSHOT_KEY); } catch (e) { }
+        }
+        if (!raw) return false;
+        const snap = JSON.parse(raw);
+        if (!snap || !snap.savedAt || (Date.now() - snap.savedAt) > FOX_LIVE_SNAPSHOT_MAX_AGE_MS) {
+            clearLiveMeasurementSnapshot();
+            return false;
+        }
+
+        const chMode = (snap.channelMode === '2') ? '2' : '1';
+        const mMode = (snap.modeSelect === 'continuous') ? 'continuous' : 'auto';
+        const dMode = (snap.displayMode === 'dbMeter') ? 'dbMeter' : 'oscilloscope';
+        const spd = snap.speed || 'fast';
+
+        if (channelModeSelect) channelModeSelect.value = chMode;
+        if (modeSelect) modeSelect.value = mMode;
+        if (displayModeSelect) displayModeSelect.value = dMode;
+        if (speedSelect) speedSelect.value = spd;
+        isContinuousMode = (mMode === 'continuous');
+
+        document.querySelectorAll('#groupChannelMode .settings-item').forEach(el => {
+            el.classList.toggle('active', el.dataset.value === chMode);
+        });
+        document.querySelectorAll('#groupMode .settings-item').forEach(el => {
+            el.classList.toggle('active', el.dataset.value === mMode);
+        });
+        document.querySelectorAll('#groupDisplayMode .settings-item').forEach(el => {
+            el.classList.toggle('active', el.dataset.value === dMode);
+        });
+        document.querySelectorAll('#groupSpeed .settings-item').forEach(el => {
+            el.classList.toggle('active', el.dataset.value === spd);
+        });
+        const grpSpeed = document.getElementById('groupSpeed');
+        if (grpSpeed) grpSpeed.style.display = isContinuousMode ? 'block' : 'none';
+        const cardB = document.getElementById('cardChannelB');
+        if (cardB) cardB.style.display = (chMode === '2') ? 'block' : 'none';
+        if (typeof updateToolbarButtonsVisibility === 'function') updateToolbarButtonsVisibility();
+
+        if (snap.sampleRate && Number.isFinite(snap.sampleRate)) sampleRate = snap.sampleRate;
+        if (typeof snap.zoomY === 'number' && Number.isFinite(snap.zoomY)) currentZoomY = snap.zoomY;
+        if (typeof snap.totalTimeOnScreen === 'number' && Number.isFinite(snap.totalTimeOnScreen)) totalTimeOnScreen = snap.totalTimeOnScreen;
+
+        const bufLen = Math.max(48000, Math.round((sampleRate || 48000) * 10));
+        let restoredAny = false;
+        const arrA = decodeInt16B64ToFloat(snap.waveA);
+        if (arrA && arrA.length > 0) {
+            if (!channelConfig.A.data || channelConfig.A.data.length < arrA.length) {
+                channelConfig.A.data = new Float32Array(bufLen);
+            } else {
+                channelConfig.A.data.fill(0);
+            }
+            channelConfig.A.data.set(arrA, 0);
+            channelConfig.A.index = arrA.length;
+            channelConfig.A.active = true;
+            restoredAny = true;
+        }
+        const arrB = decodeInt16B64ToFloat(snap.waveB);
+        if (arrB && arrB.length > 0 && chMode === '2') {
+            if (!channelConfig.B.data || channelConfig.B.data.length < arrB.length) {
+                channelConfig.B.data = new Float32Array(bufLen);
+            } else {
+                channelConfig.B.data.fill(0);
+            }
+            channelConfig.B.data.set(arrB, 0);
+            channelConfig.B.index = arrB.length;
+            channelConfig.B.active = true;
+            restoredAny = true;
+        }
+
+        if (Array.isArray(snap.dbHistoryA) && snap.dbHistoryA.length > 0) {
+            dbHistoryA = snap.dbHistoryA;
+            restoredAny = true;
+        }
+        if (Array.isArray(snap.dbHistoryB) && snap.dbHistoryB.length > 0) {
+            dbHistoryB = snap.dbHistoryB;
+            restoredAny = true;
+        }
+        if (!restoredAny) return false;
+
+        if (typeof snap.detectedFrequency === 'number') detectedFrequency = snap.detectedFrequency;
+        if (typeof snap.lockedFrequency === 'number') lockedFrequency = snap.lockedFrequency;
+        if (typeof snap.currentCalcFreqA === 'number') currentCalcFreqA = snap.currentCalcFreqA;
+        if (typeof snap.currentCalcFreqB === 'number') currentCalcFreqB = snap.currentCalcFreqB;
+        if (typeof snap.currentAmpA !== 'undefined') currentAmpA = snap.currentAmpA;
+        if (typeof snap.currentAmpB !== 'undefined') currentAmpB = snap.currentAmpB;
+
+        isPaused = true;
+        if (typeof updateUIState === 'function') updateUIState();
+        if (typeof infoMessageText !== 'undefined' && infoMessageText) {
+            infoMessageText.innerHTML = "Đã khôi phục đồ thị vừa đo trước đó. Bạn có thể tiếp tục phân tích, đồng bộ hoặc bấm <span class='info-badge'>Đo / Dừng</span> để đo mới.";
+            infoMessageText.style.color = "#059669";
+        }
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('trigger-fox-icon-container').innerHTML = FOX_AVATAR_SVG;
     document.getElementById('header-fox-icon-container').innerHTML = FOX_AVATAR_SVG;
@@ -431,10 +635,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (kinOverlay) kinOverlay.addEventListener('click', closeKinematicsModal);
 
     restoreAppState();
+    const hasRestoredGraph = restoreLiveMeasurementSnapshot();
     resizeCanvas();
     updateUIState();
+    if (hasRestoredGraph && typeof infoMessageText !== 'undefined' && infoMessageText) {
+        infoMessageText.innerHTML = "Đã khôi phục đồ thị vừa đo trước đó. Bạn có thể tiếp tục phân tích, đồng bộ hoặc bấm <span class='info-badge'>Đo / Dừng</span> để đo mới.";
+        infoMessageText.style.color = "#059669";
+    }
     checkAndShowQR();
-    drawFrame(true);
+    drawFrame(!hasRestoredGraph);
 });
 
 function checkAndShowQR() {
@@ -679,6 +888,7 @@ function safeStopAndResetBuffersOnModeSwitch(reasonHtml) {
     isUserZoomed = false;
     dbHistoryA = [];
     dbHistoryB = [];
+    if (typeof clearLiveMeasurementSnapshot === 'function') clearLiveMeasurementSnapshot();
     selectedBarIndexA = -1;
     selectedBarIndexB = -1;
     dbStartTime = 0;
@@ -3012,10 +3222,16 @@ function triggerAutoStop() {
     }
 }
 
-pauseButton.addEventListener('click', () => {
+pauseButton.addEventListener('click', async () => {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
     isContinuousMode = (modeSelect && modeSelect.value === 'continuous');
     if (isPaused) {
+        if (channelConfig.A.active && !channelConfig.A.stream) {
+            await initAudioChannel('A', micSelectA ? micSelectA.value : null);
+        }
+        if (getActiveChannelMode() === '2' && channelConfig.B.active && !channelConfig.B.stream) {
+            await initAudioChannel('B', micSelectB ? micSelectB.value : null);
+        }
         resetManualAnalysisState();
         isPaused = false;
         if (typeof syncExportReportButtonVisibility === "function") syncExportReportButtonVisibility();
@@ -3054,6 +3270,7 @@ pauseButton.addEventListener('click', () => {
         updateAnalysisButtonState();
         updateManualAnalysisButtonState();
         drawFrame();
+        if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
     }
 });
 
@@ -3070,6 +3287,7 @@ resetButton.addEventListener('click', async () => {
     if (channelConfig.B.data) { channelConfig.B.data.fill(0); channelConfig.B.index = 0; }
     dbHistoryA = [];
     dbHistoryB = [];
+    if (typeof clearLiveMeasurementSnapshot === 'function') clearLiveMeasurementSnapshot();
     selectedBarIndexA = -1;
     selectedBarIndexB = -1;
     dbStartTime = 0;
@@ -4461,48 +4679,48 @@ function calculateAvgDistance() {
         const refBtnLabel = refB.isSeparate
             ? `Đổi mốc (A: ${r0}m/${L0.toFixed(1)}dB | B: ${r0B}m/${L0B.toFixed(1)}dB)`
             : `Đổi mốc (r₀=${r0}m; L₀=${L0.toFixed(1)}dB)`;
-        const ratioSubExpr = refDiffers ? `$r_B / r_A$` : `$10^{\\frac{L_A - L_B}{20}}$`;
+        const ratioSubExpr = refDiffers ? `<i>r</i><sub>B</sub> / <i>r</i><sub>A</sub>` : `10<sup>(<i>L</i><sub>A</sub> − <i>L</i><sub>B</sub>)/20</sup>`;
 
         box.innerHTML = `
                 <div class="dist-header-bar">
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <span style="font-size:16px;"></span>
                         <span style="font-weight:700; color:#0f172a; font-size:14px; text-transform:uppercase;">KẾT QUẢ TÍNH KHOẢNG CÁCH NGUỒN ÂM</span>
-                        <button type="button"class="btn-slate"onclick="openCalibModal(true)"style="padding:2px 8px; font-size:11px;"> ${refBtnLabel}</button>
+                        <button type="button" class="btn-slate" onclick="openCalibModal(true)" style="padding:2px 8px; font-size:11px;"> ${refBtnLabel}</button>
                     </div>
                     <div class="dist-formula-badge">
                         <span>Công thức:</span>
-                        <span>$r = r_0 \\cdot 10^{\\frac{L_0 - L}{20}}$</span>
+                        <span><i>r</i> = <i>r</i><sub>0</sub> · 10<sup>(<i>L</i><sub>0</sub> − <i>L</i>)/20</sup></span>
                     </div>
                 </div>
 
                 <div class="dist-card-container">
                     <div class="dist-card dist-card-border-a">
                         <div class="dist-card-title">KHOẢNG CÁCH KÊNH A:</div>
-                        <div class="dist-card-value"style="color:#ef4444;">${rA.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">$L_{A,tb} = ${avgDbA.toFixed(1)}\\text{ dB}$ (Mốc $r_{0,A}=${r0}\\text{ m}, L_{0,A}=${L0.toFixed(1)}\\text{ dB}$)</div>
+                        <div class="dist-card-value" style="color:#ef4444;">${rA.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
+                        <div class="dist-card-sub"><i>L</i><sub>A,tb</sub> = ${avgDbA.toFixed(1)} dB (Mốc <i>r</i><sub>0,A</sub> = ${r0} m, <i>L</i><sub>0,A</sub> = ${L0.toFixed(1)} dB)</div>
                     </div>
 
                     <div class="dist-card dist-card-border-b">
                         <div class="dist-card-title">KHOẢNG CÁCH KÊNH B:</div>
-                        <div class="dist-card-value"style="color:#3b82f6;">${rB.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">$L_{B,tb} = ${avgDbB.toFixed(1)}\\text{ dB}$ (Mốc $r_{0,B}=${r0B}\\text{ m}, L_{0,B}=${L0B.toFixed(1)}\\text{ dB}$)</div>
+                        <div class="dist-card-value" style="color:#3b82f6;">${rB.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
+                        <div class="dist-card-sub"><i>L</i><sub>B,tb</sub> = ${avgDbB.toFixed(1)} dB (Mốc <i>r</i><sub>0,B</sub> = ${r0B} m, <i>L</i><sub>0,B</sub> = ${L0B.toFixed(1)} dB)</div>
                     </div>
 
                     <div class="dist-card dist-card-border-diff">
                         <div class="dist-card-title">KHOẢNG CÁCH GIỮA HAI KÊNH</div>
-                        <div class="dist-card-value"style="color:#10b981;">${deltaR.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">$\\Delta r = |r_A - r_B|$</div>
+                        <div class="dist-card-value" style="color:#10b981;">${deltaR.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
+                        <div class="dist-card-sub">Δ<i>r</i> = |<i>r</i><sub>A</sub> − <i>r</i><sub>B</sub>|</div>
                     </div>
 
                     <div class="dist-card dist-card-border-ratio">
                         <div class="dist-card-title">TỶ SỐ KHOẢNG CÁCH HAI KÊNH</div>
-                        <div class="dist-card-value"style="color:#8b5cf6;">${ratio.toFixed(3)} <span style="font-size:14px; font-weight:bold;">lần</span></div>
+                        <div class="dist-card-value" style="color:#8b5cf6;">${ratio.toFixed(3)} <span style="font-size:14px; font-weight:bold;">lần</span></div>
                         <div class="dist-card-sub">${ratioSubExpr}</div>
                     </div>
                 </div>
                 <div style="margin-top:8px; font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
-                    <b>Lưu ý vật lý trong phòng học:</b> Công thức $r = r_0 \\cdot 10^{(L_0-L)/20}$ giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm $L$ đo được cao hơn thực tế (khiến $r$ tính toán nhỏ hơn khoảng cách thật, nhất là khi $r$ lớn).
+                    <b>Lưu ý vật lý trong phòng học:</b> Công thức <i>r</i> = <i>r</i><sub>0</sub> · 10<sup>(<i>L</i><sub>0</sub> − <i>L</i>)/20</sup> giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm <i>L</i> đo được cao hơn thực tế (khiến <i>r</i> tính toán nhỏ hơn khoảng cách thật, nhất là khi <i>r</i> lớn).
                 </div>
             `;
     } else {
@@ -4518,23 +4736,23 @@ function calculateAvgDistance() {
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <span style="font-size:16px;"></span>
                         <span style="font-weight:700; color:#0f172a; font-size:14px; text-transform:uppercase;">KẾT QUẢ TÍNH KHOẢNG CÁCH NGUỒN ÂM TỚI MICRO</span>
-                        <button type="button"class="btn-slate"onclick="openCalibModal(true)"style="padding:2px 8px; font-size:11px;"> Đổi mốc (r₀=${r0}m; L₀=${L0.toFixed(1)}dB)</button>
+                        <button type="button" class="btn-slate" onclick="openCalibModal(true)" style="padding:2px 8px; font-size:11px;"> Đổi mốc (r₀=${r0}m; L₀=${L0.toFixed(1)}dB)</button>
                     </div>
                     <div class="dist-formula-badge">
                         <span>Công thức:</span>
-                        <span>$r = r_0 \\cdot 10^{\\frac{L_0 - L}{20}}$</span>
+                        <span><i>r</i> = <i>r</i><sub>0</sub> · 10<sup>(<i>L</i><sub>0</sub> − <i>L</i>)/20</sup></span>
                     </div>
                 </div>
 
                 <div class="dist-card-container">
                     <div class="dist-card dist-card-border-a">
                         <div class="dist-card-title">KHOẢNG CÁCH ĐO ĐƯỢC</div>
-                        <div class="dist-card-value"style="color:#ef4444;">${dist.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
-                        <div class="dist-card-sub">Theo mốc chuẩn tại chỗ: $L_0 = ${L0.toFixed(1)}\\text{ dB}$ tại $r_0 = ${r0}\\text{ m}$ ($L_{tb} = ${avgDb.toFixed(1)}\\text{ dB}$)</div>
+                        <div class="dist-card-value" style="color:#ef4444;">${dist.toFixed(2)} <span style="font-size:14px; font-weight:bold;">m</span></div>
+                        <div class="dist-card-sub">Theo mốc chuẩn tại chỗ: <i>L</i><sub>0</sub> = ${L0.toFixed(1)} dB tại <i>r</i><sub>0</sub> = ${r0} m (<i>L</i><sub>tb</sub> = ${avgDb.toFixed(1)} dB)</div>
                     </div>
                 </div>
                 <div style="margin-top:8px; font-size:11.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
-                    <b>Lưu ý vật lý trong phòng học:</b> Công thức $r = r_0 \\cdot 10^{(L_0-L)/20}$ giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm $L$ đo được cao hơn thực tế (khiến $r$ tính toán nhỏ hơn khoảng cách thật, nhất là khi $r$ lớn).
+                    <b>Lưu ý vật lý trong phòng học:</b> Công thức <i>r</i> = <i>r</i><sub>0</sub> · 10<sup>(<i>L</i><sub>0</sub> − <i>L</i>)/20</sup> giả định nguồn điểm bức xạ trường tự do; sóng phản xạ từ tường và bàn ghế có thể làm <i>L</i> đo được cao hơn thực tế (khiến <i>r</i> tính toán nhỏ hơn khoảng cách thật, nhất là khi <i>r</i> lớn).
                 </div>
             `;
     }
@@ -8196,9 +8414,23 @@ function removeTypingIndicator(id) { const el = document.getElementById(id); if 
             payload.anhDbBase64 = dbImg;
         }
 
+        if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
         const serialized = JSON.stringify(payload);
-        localStorage.setItem(EXP_STORAGE_KEY, serialized);
-        window.name = "FOXLAB_DATA:" + serialized;
+        try {
+            localStorage.setItem(EXP_STORAGE_KEY, serialized);
+        } catch (storageErr) {
+            try {
+                const lightPayload = Object.assign({}, payload);
+                delete lightPayload.anhDoThiBase64;
+                delete lightPayload.anhDongHocBase64;
+                delete lightPayload.anhFftBase64;
+                delete lightPayload.anhDbBase64;
+                delete lightPayload.anhGhepSongBase64;
+                delete lightPayload.anhTongSongBase64;
+                localStorage.setItem(EXP_STORAGE_KEY, JSON.stringify(lightPayload));
+            } catch (_) { }
+        }
+        try { window.name = "FOXLAB_DATA:" + serialized; } catch (e) { }
         try {
             const bc = new BroadcastChannel("foxlab_report_sync");
             bc.postMessage({ type: "SYNC_REPORT_DATA", payload });
@@ -8269,6 +8501,7 @@ function removeTypingIndicator(id) { const el = document.getElementById(id); if 
     };
 
     window.navigateToStandaloneReport = function () {
+        if (typeof saveLiveMeasurementSnapshot === 'function') saveLiveMeasurementSnapshot();
         const isDual = (typeof getActiveChannelMode === "function") && (getActiveChannelMode() === "2");
         window.syncChannelModeToReport(isDual);
         try {

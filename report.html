@@ -1802,23 +1802,33 @@
 
         function returnToMainPage() {
             persistReportEdits();
+            const fallbackNavigate = () => {
+                if (document.referrer) {
+                    try {
+                        const refUrl = new URL(document.referrer);
+                        if (refUrl.origin === window.location.origin && refUrl.pathname !== window.location.pathname) {
+                            if (window.history.length > 1) {
+                                window.history.back();
+                                return;
+                            }
+                            window.location.href = document.referrer;
+                            return;
+                        }
+                    } catch (e) { }
+                }
+                window.location.href = "index.html";
+            };
             if (window.opener && !window.opener.closed) {
                 try {
                     window.opener.focus();
                     window.close();
+                    setTimeout(() => {
+                        if (!window.closed) fallbackNavigate();
+                    }, 250);
                     return;
                 } catch (e) { }
             }
-            if (document.referrer) {
-                try {
-                    const refUrl = new URL(document.referrer);
-                    if (refUrl.origin === window.location.origin && refUrl.pathname !== window.location.pathname) {
-                        window.location.href = document.referrer;
-                        return;
-                    }
-                } catch (e) { }
-            }
-            window.location.href = "index.html";
+            fallbackNavigate();
         }
 
         function cacheCompressedThumb(base64) {
